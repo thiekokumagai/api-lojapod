@@ -15,6 +15,7 @@ export class PrismaCashRegistersRepository implements ICashRegistersRepository {
       endDate: record.endDate,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
+      storeId: record.storeId,
       initialValue: record.transactions?.[0]?.amount ? Number(record.transactions[0].amount) : undefined,
     });
   }

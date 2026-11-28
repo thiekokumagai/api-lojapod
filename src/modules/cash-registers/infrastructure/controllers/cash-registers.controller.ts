@@ -7,6 +7,7 @@ import {
   Delete,
   Body,
   Param,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { CreateCashRegisterUseCase } from '../../domain/use-cases/create-cash-register.use-case';
@@ -15,6 +16,7 @@ import { DeleteCashRegisterUseCase } from '../../domain/use-cases/delete-cash-re
 import { ListCashRegistersUseCase } from '../../domain/use-cases/list-cash-registers.use-case';
 import { GetCashRegisterSummaryUseCase } from '../../domain/use-cases/get-cash-register-summary.use-case';
 import { CreateCashTransactionUseCase } from '../../domain/use-cases/create-cash-transaction.use-case';
+import { GetDailyCashCheckUseCase } from '../../domain/use-cases/get-daily-cash-check.use-case';
 import { JwtAuthGuard } from '../../../auth/infrastructure/guards/jwt-auth.guard';
 
 import { RequirePermissions } from '../../../auth/infrastructure/decorators/permissions.decorator';
@@ -31,6 +33,7 @@ export class CashRegistersController {
     private readonly listUseCase: ListCashRegistersUseCase,
     private readonly getSummaryUseCase: GetCashRegisterSummaryUseCase,
     private readonly createTransactionUseCase: CreateCashTransactionUseCase,
+    private readonly getDailyCheckUseCase: GetDailyCashCheckUseCase,
   ) {}
 
   @Post()
@@ -48,6 +51,12 @@ export class CashRegistersController {
   @Get()
   async findAll() {
     return this.listUseCase.execute();
+  }
+
+  /** Conferência do dia: recebido no sistema por forma de pagamento (só leitura). */
+  @Get('daily-check')
+  async getDailyCheck(@Query('date') date?: string) {
+    return this.getDailyCheckUseCase.execute(date);
   }
 
   @Get(':id/summary')

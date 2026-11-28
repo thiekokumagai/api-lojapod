@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from '../../../prisma/prisma.module';
+import { LoyaltyModule } from '../loyalty/loyalty.module';
 import { CouriersController } from './infrastructure/controllers/couriers.controller';
+import { CourierSettlementController } from './infrastructure/controllers/courier-settlement.controller';
 import { CreateCourierUseCase } from './domain/use-cases/create-courier.use-case';
 import { UpdateCourierUseCase } from './domain/use-cases/update-courier.use-case';
 import { GetCouriersUseCase } from './domain/use-cases/get-couriers.use-case';
@@ -10,10 +12,14 @@ import { GetCourierUseCase } from './domain/use-cases/get-courier.use-case';
 import { DeleteCourierTransactionUseCase } from './domain/use-cases/delete-courier-transaction.use-case';
 import { AdjustCourierFeeUseCase } from './domain/use-cases/adjust-courier-fee.use-case';
 import { GetCourierRoutesUseCase } from './domain/use-cases/get-courier-routes.use-case';
+import { ReturnOrderFromRouteUseCase } from './domain/use-cases/return-order-from-route.use-case';
+import { GetCourierSettlementUseCase } from './domain/use-cases/get-courier-settlement.use-case';
+import { ReceiveCourierOrdersUseCase } from './domain/use-cases/receive-courier-orders.use-case';
 
 @Module({
-  imports: [PrismaModule],
-  controllers: [CouriersController],
+  imports: [PrismaModule, LoyaltyModule],
+  // CourierSettlementController primeiro: `GET /couriers/settlement` não pode cair em `GET /couriers/:id`.
+  controllers: [CourierSettlementController, CouriersController],
   providers: [
     CreateCourierUseCase,
     UpdateCourierUseCase,
@@ -24,6 +30,9 @@ import { GetCourierRoutesUseCase } from './domain/use-cases/get-courier-routes.u
     DeleteCourierTransactionUseCase,
     AdjustCourierFeeUseCase,
     GetCourierRoutesUseCase,
+    ReturnOrderFromRouteUseCase,
+    GetCourierSettlementUseCase,
+    ReceiveCourierOrdersUseCase,
   ],
 })
 export class CouriersModule {}

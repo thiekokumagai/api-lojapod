@@ -1,5 +1,7 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { IFixedCostsRepository } from '../repositories/ifixed-costs.repository';
+import { PrismaService } from '../../../../../prisma/prisma.service';
+import { EventsGateway } from '../../../events/events.gateway';
 
 interface Input {
   cashRegisterId: string;
@@ -11,7 +13,11 @@ interface Input {
 
 @Injectable()
 export class CreateCashTransactionUseCase {
-  constructor(private readonly repository: IFixedCostsRepository) {}
+  constructor(
+    private readonly repository: IFixedCostsRepository,
+    private readonly prisma: PrismaService,
+    private readonly eventsGateway: EventsGateway,
+  ) {}
 
   async execute(input: Input) {
     if (input.type !== 'ENTRY' && input.type !== 'OUTFLOW') {
@@ -32,7 +38,7 @@ export class CreateCashTransactionUseCase {
       );
     }
 
-    return this.repository.createTransaction({
+    const tx = await this.repository.createTransaction({
       cashRegisterId: input.cashRegisterId,
       type: input.type,
       amount: input.amount,
@@ -40,5 +46,18 @@ export class CreateCashTransactionUseCase {
       fixedCostId: null,
       category: input.category || 'GENERAL',
     } as any);
+
+    const cashRegister = await this.prisma.cashRegister.findUnique({
+      where: { id: input.cashRegisterId },
+      select: { storeId: true },
+    });
+    if (cashRegister?.storeId) {
+      this.eventsGateway.notifyOrderUpdated({
+        id: 'cash_transaction_created',
+        storeId: cashRegister.storeId,
+      });
+    }
+
+    return tx;
   }
 }

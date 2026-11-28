@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ICashRegistersRepository } from '../repositories/icash-registers.repository';
 import { PrismaService } from '../../../../../prisma/prisma.service';
+import { EventsGateway } from '../../../events/events.gateway';
 
 export interface CreateCashTransactionInput {
   cashRegisterId: string;
@@ -15,6 +16,7 @@ export class CreateCashTransactionUseCase {
   constructor(
     private readonly cashRegistersRepo: ICashRegistersRepository,
     private readonly prisma: PrismaService,
+    private readonly eventsGateway: EventsGateway,
   ) {}
 
   async execute(input: CreateCashTransactionInput): Promise<any> {
@@ -36,6 +38,13 @@ export class CreateCashTransactionUseCase {
         category: input.category || 'GENERAL',
       },
     });
+
+    if (register.storeId) {
+      this.eventsGateway.notifyOrderUpdated({
+        id: 'cash_transaction_created',
+        storeId: register.storeId,
+      });
+    }
 
     return {
       ...tx,

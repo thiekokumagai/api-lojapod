@@ -5,6 +5,7 @@ export class CashRegister {
   endDate: Date;
   createdAt: Date;
   updatedAt: Date;
+  storeId?: string;
   initialValue?: number;
 
   constructor(data: Partial<CashRegister>) {

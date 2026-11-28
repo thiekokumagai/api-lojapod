@@ -373,6 +373,8 @@ export class PrismaOrdersRepository implements IOrdersRepository {
     const records = await this.prisma.order.findMany({
       where: {
         paymentStatus: 'PAID',
+        // Pedido pago e depois cancelado não conta como recebido (caixa e conferência do dia)
+        status: { not: 'CANCELLED' },
         paymentDate: {
           gte: startDate,
           lte: endDate,

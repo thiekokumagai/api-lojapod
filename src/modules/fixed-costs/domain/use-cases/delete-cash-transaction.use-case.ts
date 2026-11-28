@@ -34,6 +34,7 @@ export class DeleteCashTransactionUseCase {
       }
     }
 
+    let courierNotified = false;
     if (transaction.category === 'MOTOBOY' && transaction.type === 'OUTFLOW') {
       const courierTxs = await this.prisma.courierTransaction.findMany({
         where: {
@@ -45,9 +46,19 @@ export class DeleteCashTransactionUseCase {
       if (courierTx) {
         await this.prisma.courierTransaction.delete({ where: { id: courierTx.id } });
         this.eventsGateway.notifyOrderUpdated({ id: 'route_deleted', storeId: courierTx.storeId });
+        courierNotified = true;
       }
     }
 
-    return this.repository.deleteTransaction(id);
+    const deleted = await this.repository.deleteTransaction(id);
+
+    if (!courierNotified) {
+      const storeId = (transaction as any).storeId || (transaction.cashRegisterId ? (await this.prisma.cashRegister.findUnique({ where: { id: transaction.cashRegisterId }, select: { storeId: true } }))?.storeId : null);
+      if (storeId) {
+        this.eventsGateway.notifyOrderUpdated({ id: 'cash_transaction_deleted', storeId });
+      }
+    }
+
+    return deleted;
   }
 }

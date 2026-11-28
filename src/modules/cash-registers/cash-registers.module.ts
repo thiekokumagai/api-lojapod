@@ -9,6 +9,7 @@ import { DeleteCashRegisterUseCase } from './domain/use-cases/delete-cash-regist
 import { ListCashRegistersUseCase } from './domain/use-cases/list-cash-registers.use-case';
 import { GetCashRegisterSummaryUseCase } from './domain/use-cases/get-cash-register-summary.use-case';
 import { CreateCashTransactionUseCase } from './domain/use-cases/create-cash-transaction.use-case';
+import { GetDailyCashCheckUseCase } from './domain/use-cases/get-daily-cash-check.use-case';
 import { CashRegistersController } from './infrastructure/controllers/cash-registers.controller';
 
 @Module({
@@ -25,6 +26,7 @@ import { CashRegistersController } from './infrastructure/controllers/cash-regis
     ListCashRegistersUseCase,
     GetCashRegisterSummaryUseCase,
     CreateCashTransactionUseCase,
+    GetDailyCashCheckUseCase,
   ],
   exports: [ICashRegistersRepository, CreateCashTransactionUseCase],
 })

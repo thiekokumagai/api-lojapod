@@ -92,6 +92,12 @@ function humanize(raw: string): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
+/** Código canônico da forma (`cash`, `pix`, `credit`, `debit`, `meal_voucher`...) ou null se desconhecida. */
+export function canonicalPaymentMethod(value?: string | null): string | null {
+  if (value === undefined || value === null || String(value).trim() === '') return null;
+  return ALIASES[normalizePaymentMethodKey(String(value))] ?? null;
+}
+
 export function formatPaymentMethodLabel(
   value?: string | null,
   fallback = 'Não informado',
