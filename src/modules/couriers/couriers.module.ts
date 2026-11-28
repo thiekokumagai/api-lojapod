@@ -3,6 +3,7 @@ import { PrismaModule } from '../../../prisma/prisma.module';
 import { LoyaltyModule } from '../loyalty/loyalty.module';
 import { CouriersController } from './infrastructure/controllers/couriers.controller';
 import { CourierSettlementController } from './infrastructure/controllers/courier-settlement.controller';
+import { PublicCourierRouteController } from './infrastructure/controllers/public-courier-route.controller';
 import { CreateCourierUseCase } from './domain/use-cases/create-courier.use-case';
 import { UpdateCourierUseCase } from './domain/use-cases/update-courier.use-case';
 import { GetCouriersUseCase } from './domain/use-cases/get-couriers.use-case';
@@ -15,11 +16,13 @@ import { GetCourierRoutesUseCase } from './domain/use-cases/get-courier-routes.u
 import { ReturnOrderFromRouteUseCase } from './domain/use-cases/return-order-from-route.use-case';
 import { GetCourierSettlementUseCase } from './domain/use-cases/get-courier-settlement.use-case';
 import { ReceiveCourierOrdersUseCase } from './domain/use-cases/receive-courier-orders.use-case';
+import { GetPublicCourierRouteUseCase } from './domain/use-cases/get-public-courier-route.use-case';
+import { StartPublicCourierRouteUseCase } from './domain/use-cases/start-public-courier-route.use-case';
 
 @Module({
   imports: [PrismaModule, LoyaltyModule],
-  // CourierSettlementController primeiro: `GET /couriers/settlement` não pode cair em `GET /couriers/:id`.
-  controllers: [CourierSettlementController, CouriersController],
+  // PublicCourierRouteController e CourierSettlementController primeiro para rotas específicas não caírem em :id
+  controllers: [PublicCourierRouteController, CourierSettlementController, CouriersController],
   providers: [
     CreateCourierUseCase,
     UpdateCourierUseCase,
@@ -33,6 +36,8 @@ import { ReceiveCourierOrdersUseCase } from './domain/use-cases/receive-courier-
     ReturnOrderFromRouteUseCase,
     GetCourierSettlementUseCase,
     ReceiveCourierOrdersUseCase,
+    GetPublicCourierRouteUseCase,
+    StartPublicCourierRouteUseCase,
   ],
 })
 export class CouriersModule {}

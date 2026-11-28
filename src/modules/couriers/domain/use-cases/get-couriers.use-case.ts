@@ -9,8 +9,14 @@ export class GetCouriersUseCase {
     const couriers = await this.prisma.courier.findMany({
       orderBy: { name: 'asc' },
       include: {
-        transactions: true,
-      }
+        transactions: {
+          select: {
+            id: true,
+            type: true,
+            amount: true,
+          },
+        },
+      },
     });
 
     return couriers.map(courier => {

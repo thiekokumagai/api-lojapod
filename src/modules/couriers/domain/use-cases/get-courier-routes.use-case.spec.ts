@@ -27,7 +27,15 @@ describe('GetCourierRoutesUseCase (mapa de entregas)', () => {
     expect(args.where).toEqual({ id: { in: ['tx1', 'tx2'] }, type: 'FEE', storeId: 's1' });
     expect(args.select.orders.select).toEqual({ id: true, orderNumber: true, status: true });
     expect(r).toEqual([
-      { id: 'tx1', amount: 50, courierId: 'c1', courierName: 'Gui', orders: [{ id: 'o1', orderNumber: 1, status: 'CANCELLED' }] },
+      {
+        id: 'tx1',
+        amount: 50,
+        publicToken: null,
+        routeMetadata: null,
+        courierId: 'c1',
+        courierName: 'Gui',
+        orders: [{ id: 'o1', orderNumber: 1, status: 'CANCELLED' }],
+      },
     ]);
   });
 

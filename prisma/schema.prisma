@@ -669,17 +669,19 @@ model Courier {
 }
 
 model CourierTransaction {
-  id          String                 @id @default(uuid())
-  courierId   String
-  type        CourierTransactionType
-  amount      Decimal                @db.Decimal(10, 2)
-  description String
-  date        DateTime               @default(now())
-  createdAt   DateTime               @default(now())
-  storeId     String?
-  courier     Courier                @relation(fields: [courierId], references: [id], onDelete: Cascade)
-  store       Store?                 @relation(fields: [storeId], references: [id], onDelete: Cascade)
-  orders      Order[]
+  id            String                 @id @default(uuid())
+  courierId     String
+  type          CourierTransactionType
+  amount        Decimal                @db.Decimal(10, 2)
+  description   String
+  publicToken   String?                @unique
+  routeMetadata Json?
+  date          DateTime               @default(now())
+  createdAt     DateTime               @default(now())
+  storeId       String?
+  courier       Courier                @relation(fields: [courierId], references: [id], onDelete: Cascade)
+  store         Store?                 @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  orders        Order[]
 
   @@map("courier_transactions")
 }

@@ -11,7 +11,14 @@ export class GetCourierUseCase {
       include: {
         transactions: {
           orderBy: { date: 'desc' },
-          include: {
+          select: {
+            id: true,
+            courierId: true,
+            type: true,
+            amount: true,
+            description: true,
+            date: true,
+            createdAt: true,
             orders: {
               select: {
                 id: true,
