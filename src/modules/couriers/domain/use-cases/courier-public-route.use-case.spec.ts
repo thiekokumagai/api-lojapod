@@ -110,6 +110,61 @@ describe('Courier Public Route UseCases', () => {
       expect(res.orders[1].id).toBe('order-a');
       expect(res.courier.name).toBe('João');
     });
+
+    it('deve selecionar e retornar installments nos pedidos da rota (com padrão 1)', async () => {
+      const now = new Date();
+      prisma.courierTransaction.findFirst.mockResolvedValue({
+        id: 'tx-1',
+        publicToken: 'valid-token',
+        amount: 15,
+        description: 'Rota parcelada',
+        createdAt: now,
+        storeId: 'store-1',
+        courier: { id: 'c-1', name: 'Thieko', phone: '11999999999' },
+        store: { id: 'store-1', title: 'Demo' },
+        routeMetadata: {
+          orderIds: ['order-1', 'order-2'],
+          returnToStore: false,
+        },
+        orders: [
+          {
+            id: 'order-1',
+            orderNumber: 7609,
+            status: 'PENDING',
+            totalOrder: 117.16,
+            paymentMethod: 'credit',
+            paymentStatus: 'PENDING',
+            installments: 2,
+            storeId: 'store-1',
+          },
+          {
+            id: 'order-2',
+            orderNumber: 7610,
+            status: 'PENDING',
+            totalOrder: 50,
+            paymentMethod: 'cash',
+            paymentStatus: 'PENDING',
+            installments: null,
+            storeId: 'store-1',
+          },
+        ],
+      });
+
+      const res = await getPublicUseCase.execute('valid-token');
+      expect(prisma.courierTransaction.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: expect.objectContaining({
+            orders: expect.objectContaining({
+              select: expect.objectContaining({
+                installments: true,
+              }),
+            }),
+          }),
+        }),
+      );
+      expect(res.orders[0].installments).toBe(2);
+      expect(res.orders[1].installments).toBe(1);
+    });
   });
 
   describe('StartPublicCourierRouteUseCase', () => {
