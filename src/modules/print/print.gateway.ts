@@ -59,6 +59,7 @@ export class PrintGateway implements OnGatewayConnection, OnGatewayDisconnect {
       const pedidosPendentes = await this.prisma.order.findMany({
         where: { storeId, isPrinted: false },
         include: {
+          loyaltyRedemption: true,
           items: {
             include: {
               combo: true,

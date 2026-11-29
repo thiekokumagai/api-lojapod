@@ -202,6 +202,103 @@ export class LoyaltyService {
   }
 
   /**
+   * Resumo enxuto e sem PII do estado atual de fidelidade do cliente para impressão.
+   * Best-effort: nunca lança erro para não bloquear criação, consulta ou impressão de pedidos.
+   */
+  async getOrderLoyaltyStatus(
+    customerPhone?: string | null,
+    storeIdOverride?: string | null,
+  ) {
+    try {
+      const storeId = storeIdOverride || this.tenantContextService.getStoreId();
+      if (!storeId) return null;
+
+      const program = await this.prisma.loyaltyProgram.findUnique({
+        where: { storeId },
+      });
+      if (!program || !program.isActive) return null;
+
+      const cleanPhone = customerPhone ? this.cleanPhone(customerPhone) : '';
+      let card: any = null;
+      if (cleanPhone.length >= 8) {
+        card = await this.prisma.loyaltyCard.findUnique({
+          where: {
+            storeId_customerPhone: {
+              storeId,
+              customerPhone: cleanPhone,
+            },
+          },
+        });
+        if (!card) {
+          const phoneVariations = [
+            cleanPhone,
+            cleanPhone.replace(/^55/, ''),
+            cleanPhone.startsWith('55') ? cleanPhone : `55${cleanPhone}`,
+          ];
+          card = await this.prisma.loyaltyCard.findFirst({
+            where: {
+              storeId,
+              customerPhone: { in: phoneVariations },
+            },
+          });
+        }
+      }
+
+      const isExpired =
+        !!card &&
+        (card.status === 'EXPIRED' || this.isDateExpired(card.expiresAt));
+      const isResetCycle = !card || isExpired || card.status === 'REDEEMED';
+
+      const currentStamps = isResetCycle ? 0 : card.currentStamps || 0;
+      const pointsBalance = isResetCycle ? 0 : Number(card.pointsBalance || 0);
+      const cashbackBalance = isResetCycle
+        ? 0
+        : Number(card.cashbackBalance || 0);
+
+      let currentTierPercent = 0;
+      if (program.type === 'PROGRESSIVE_DISCOUNT') {
+        const rawTiers =
+          Array.isArray(program.progressiveTiers) &&
+          program.progressiveTiers.length > 0
+            ? (program.progressiveTiers as Array<{
+                minOrders?: number;
+                discountPercent?: number;
+              }>)
+            : [
+                { minOrders: 3, discountPercent: 3 },
+                { minOrders: 5, discountPercent: 5 },
+                { minOrders: 10, discountPercent: 10 },
+              ];
+        for (const tier of rawTiers) {
+          const minOrders = Number(tier?.minOrders || 0);
+          const pct = Number(tier?.discountPercent || 0);
+          if (currentStamps >= minOrders && pct > currentTierPercent) {
+            currentTierPercent = pct;
+          }
+        }
+      }
+
+      return {
+        programType: program.type,
+        rewardText: program.rewardText,
+        currentStamps,
+        stampsRequired: program.stampsRequired || 10,
+        pointsBalance,
+        cashbackBalance,
+        totalCompleted: card?.totalCompleted || 0,
+        currentTierPercent,
+        status: !card ? 'NEW' : isExpired ? 'EXPIRED' : card.status,
+      };
+    } catch (err) {
+      this.logger.error(
+        '[Loyalty] Erro ao consultar status de fidelidade para impressão:',
+        err,
+      );
+      return null;
+    }
+  }
+
+  /**
    * Atribui selos, pontos ou cashback por pedido pago/concluído
    */
   async processOrderCompleted(order: {

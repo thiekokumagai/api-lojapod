@@ -132,6 +132,18 @@ export class Order {
     status: string;
   } | null;
 
+  loyaltyStatus?: {
+    programType: string;
+    rewardText: string;
+    currentStamps: number;
+    stampsRequired: number;
+    pointsBalance: number;
+    cashbackBalance: number;
+    totalCompleted: number;
+    currentTierPercent: number;
+    status: string;
+  } | null;
+
   items?: OrderItem[];
 
   constructor(data: Partial<Order>) {

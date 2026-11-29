@@ -750,7 +750,8 @@ export class CreateOrderUseCase {
             const isCashback = rType === 'CASHBACK';
 
             // Cria o registro de redenção já com o orderId
-            await this.prisma.loyaltyRewardRedemption.create({
+            const createdRedemption =
+              await this.prisma.loyaltyRewardRedemption.create({
               data: {
                 storeId: savedOrder.storeId || storeId || '',
                 loyaltyCardId: card.id,
@@ -765,6 +766,14 @@ export class CreateOrderUseCase {
                     : 'PENDING_DELIVERY',
               },
             });
+            if (createdRedemption) {
+              savedOrder.loyaltyRedemption = {
+                id: createdRedemption.id,
+                rewardTitle: createdRedemption.rewardTitle,
+                rewardType: createdRedemption.rewardType,
+                status: createdRedemption.status,
+              };
+            }
 
             // Ao resgatar benefícios descartáveis (produto grátis, desconto por pontos, cashback), zera tudo no cartão.
             // Para PROGRESSIVE_DISCOUNT, é acumulativo: NÃO zera os pedidos do cliente!
@@ -1037,7 +1046,18 @@ export class CreateOrderUseCase {
             showProductPrices: data.showProductPrices,
           };
           const targetPrintStoreId = savedOrder.storeId || storeId || '1';
-          this.printGateway.emitNovoPedido(targetPrintStoreId, orderForPrint);
+          const loyaltyStatus = this.loyaltyService?.getOrderLoyaltyStatus
+            ? await this.loyaltyService.getOrderLoyaltyStatus(
+                savedOrder.customerPhone,
+                savedOrder.storeId || storeId,
+              )
+            : null;
+          savedOrder.loyaltyStatus = loyaltyStatus;
+          this.printGateway.emitNovoPedido(targetPrintStoreId, {
+            ...orderForPrint,
+            loyaltyRedemption: savedOrder.loyaltyRedemption ?? null,
+            loyaltyStatus,
+          });
         }
       } catch (err) {
         console.error('Erro ao emitir pedido para impressão', err);

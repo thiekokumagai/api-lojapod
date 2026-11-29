@@ -1,7 +1,8 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { IOrdersRepository } from "../repositories/iorders.repository";
 import { PrintGateway } from "../../../print/print.gateway";
 import { TenantContextService } from "../../../tenant/tenant-context.service";
+import { LoyaltyService } from "../../../loyalty/domain/loyalty.service";
 
 @Injectable()
 export class ReprintOrderUseCase {
@@ -9,6 +10,7 @@ export class ReprintOrderUseCase {
     private readonly ordersRepository: IOrdersRepository,
     private readonly printGateway: PrintGateway,
     private readonly tenantContextService: TenantContextService,
+    @Optional() private readonly loyaltyService?: LoyaltyService,
   ) {}
 
   async execute(id: string): Promise<void> {
@@ -18,6 +20,10 @@ export class ReprintOrderUseCase {
     }
 
     const printStoreId = order.storeId || this.tenantContextService.getStoreId() || "1";
-    this.printGateway.emitNovoPedido(printStoreId, order);
+    const loyaltyStatus = this.loyaltyService?.getOrderLoyaltyStatus
+      ? await this.loyaltyService.getOrderLoyaltyStatus(order.customerPhone, printStoreId)
+      : null;
+
+    this.printGateway.emitNovoPedido(printStoreId, { ...order, loyaltyStatus });
   }
 }
