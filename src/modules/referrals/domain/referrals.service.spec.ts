@@ -465,4 +465,53 @@ describe('ReferralsService', () => {
       expect(result[0].creditBalance).toBe(10);
     });
   });
+
+  describe('getOrCreateCodeForCustomer (admin)', () => {
+    it('returns existing code scoped by storeId when found', async () => {
+      const prisma = makePrismaMock();
+      prisma.referralCode.findFirst.mockResolvedValueOnce({
+        id: 'rc-existing',
+        storeId,
+        code: 'EX1234',
+        customerPhone: '67991122210',
+        customerId: 'cust-1',
+      });
+
+      const service = makeService(prisma);
+      const res = await service.getOrCreateCodeForCustomer('(67) 99112-2210', 'cust-1');
+
+      expect(res).toEqual({
+        code: 'EX1234',
+        customerPhone: '67991122210',
+        customerId: 'cust-1',
+      });
+      expect(prisma.referralCode.create).not.toHaveBeenCalled();
+    });
+
+    it('creates a new code scoped by storeId even without previous orders', async () => {
+      const prisma = makePrismaMock();
+      prisma.referralCode.findFirst.mockResolvedValue(null);
+      prisma.referralCode.findUnique.mockResolvedValue(null);
+      prisma.referralCode.create.mockImplementation(async ({ data }: any) => ({
+        id: 'rc-new',
+        ...data,
+      }));
+
+      const service = makeService(prisma);
+      const res = await service.getOrCreateCodeForCustomer('(67) 99888-7766', 'cust-9');
+
+      expect(res.code).toMatch(/^[A-Z0-9]{6}$/);
+      expect(res.customerPhone).toBe('67998887766');
+      expect(res.customerId).toBe('cust-9');
+      expect(prisma.referralCode.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            storeId,
+            customerPhone: '67998887766',
+            customerId: 'cust-9',
+          }),
+        }),
+      );
+    });
+  });
 });

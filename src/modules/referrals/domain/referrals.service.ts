@@ -991,4 +991,61 @@ export class ReferralsService {
       };
     });
   }
+
+  /**
+   * Retorna o código de indicação existente do cliente ou cria um novo (uso admin, mesmo sem pedido concluído).
+   */
+  async getOrCreateCodeForCustomer(phone: string, customerId?: string) {
+    const storeId = this.requireStoreId();
+    const variants = buildExactPhoneVariants(phone);
+    if (variants.length === 0) {
+      throw new BadRequestException(
+        'Informe um telefone válido com DDD (mínimo 10 dígitos).',
+      );
+    }
+
+    let referralCode = await this.findCodeByPhone(storeId, phone);
+    if (!referralCode && customerId) {
+      referralCode = await this.prisma.referralCode.findFirst({
+        where: { storeId, customerId },
+      });
+    }
+
+    if (!referralCode) {
+      const clean = this.cleanPhone(phone);
+      let resolvedCustomerId = customerId ?? null;
+      if (!resolvedCustomerId) {
+        const customer = await this.prisma.customer.findFirst({
+          where: { storeId, phone: { in: variants } },
+          select: { id: true },
+        });
+        resolvedCustomerId = customer?.id ?? null;
+      }
+
+      let code = generateShortReferralCode(6);
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const exists = await this.prisma.referralCode.findUnique({
+          where: { storeId_code: { storeId, code } },
+          select: { id: true },
+        });
+        if (!exists) break;
+        code = generateShortReferralCode(6);
+      }
+
+      referralCode = await this.prisma.referralCode.create({
+        data: {
+          storeId,
+          code,
+          customerPhone: clean,
+          customerId: resolvedCustomerId,
+        },
+      });
+    }
+
+    return {
+      code: referralCode.code,
+      customerPhone: referralCode.customerPhone,
+      customerId: referralCode.customerId ?? null,
+    };
+  }
 }

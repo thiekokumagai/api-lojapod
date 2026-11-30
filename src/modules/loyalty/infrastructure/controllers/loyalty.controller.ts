@@ -1,8 +1,9 @@
-import { Controller, Get, Post, Body, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Query, UseGuards } from '@nestjs/common';
 import { LoyaltyService } from '../../domain/loyalty.service';
 import { JwtAuthGuard } from '../../../auth/infrastructure/guards/jwt-auth.guard';
 import { UpdateLoyaltyProgramDto } from '../../application/dto/update-loyalty-program.dto';
 import { ManualAdjustStampDto } from '../../application/dto/manual-adjust-stamp.dto';
+import { GrantLoyaltyRewardDto } from '../../application/dto/grant-loyalty-reward.dto';
 
 import { RequirePermissions, RequireWritePermissions } from '../../../auth/infrastructure/decorators/permissions.decorator';
 
@@ -52,6 +53,14 @@ export class LoyaltyController {
   @Post('adjust')
   async manualAdjust(@Body() dto: ManualAdjustStampDto) {
     return this.loyaltyService.manualAdjust(dto);
+  }
+
+  @Post('cards/:id/grant-reward')
+  async grantReward(
+    @Param('id') id: string,
+    @Body() dto: GrantLoyaltyRewardDto,
+  ) {
+    return this.loyaltyService.grantReward(id, dto);
   }
 
   @Get('redemptions')

@@ -1,8 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { TenantContextService } from '../../tenant/tenant-context.service';
 import { UpdateLoyaltyProgramDto } from '../application/dto/update-loyalty-program.dto';
 import { ManualAdjustStampDto } from '../application/dto/manual-adjust-stamp.dto';
+import { GrantLoyaltyRewardDto } from '../application/dto/grant-loyalty-reward.dto';
 import { getZonedStartAndEndDates } from '../../../common/utils/date.utils';
 import { EventsGateway } from '../../events/events.gateway';
 
@@ -396,7 +397,7 @@ export class LoyaltyService {
           currentStamps: 1,
           pointsBalance: pointsToAdd,
           cashbackBalance: cashbackToAdd,
-          totalCompleted: isCompleted ? 1 : 0,
+          totalCompleted: 0,
           startedAt: now,
           expiresAt: newExpiresAt,
           status: isCompleted ? 'COMPLETED' : 'ACTIVE',
@@ -421,7 +422,6 @@ export class LoyaltyService {
           currentStamps: newStamps,
           pointsBalance: newPoints,
           cashbackBalance: newCashback,
-          totalCompleted: isCompleted ? card.totalCompleted + 1 : card.totalCompleted,
           status: isCompleted ? 'COMPLETED' : 'ACTIVE',
           customerName: order.customerName || card.customerName,
           startedAt: isCardExpired || !card.startedAt ? now : card.startedAt,
@@ -512,21 +512,19 @@ export class LoyaltyService {
       },
     });
 
-    // Ao resgatar benefícios de consumo (produto grátis, desconto por pontos, cashback), zera tudo no cartão para iniciar novo ciclo.
+    // Ao resgatar benefícios de consumo, leva a sobra de selos para o próximo ciclo.
     // Para PROGRESSIVE_DISCOUNT, é acumulativo: NÃO zera os pedidos do cliente!
     let updated = card;
     if (rewardType !== 'PROGRESSIVE_DISCOUNT') {
+      const postRedemptionData = this.buildPostRedemptionCardData(
+        card,
+        program,
+        rewardType,
+        new Date(),
+      );
       updated = await this.prisma.loyaltyCard.update({
         where: { id: card.id },
-        data: {
-          status: 'REDEEMED',
-          currentStamps: 0,
-          pointsBalance: 0,
-          cashbackBalance: 0,
-          totalCompleted: card.totalCompleted + 1,
-          startedAt: null,
-          expiresAt: null,
-        },
+        data: postRedemptionData,
       });
     }
 
@@ -931,7 +929,7 @@ export class LoyaltyService {
           customerPhone: cleanPhone,
           customerName: dto.customerName,
           currentStamps: newStamps,
-          totalCompleted: isCompleted ? 1 : 0,
+          totalCompleted: 0,
           startedAt: now,
           expiresAt: newExpiresAt,
           status: isCompleted ? 'COMPLETED' : 'ACTIVE',
@@ -1137,15 +1135,14 @@ export class LoyaltyService {
       }),
     ]);
 
-    // Assegura que totalCompleted reflita fielmente o histórico de resgates efetivados (DELIVERED)
+    // Conta resgates reais (não cancelados) da tabela LoyaltyRewardRedemption, sem fallback para totalCompleted antigo inflado
     const enrichedData = data.map((card) => {
-      const deliveredCount = Array.isArray(card.redemptions)
-        ? card.redemptions.filter((r) => r.status === 'DELIVERED').length
+      const realRedemptionsCount = Array.isArray(card.redemptions)
+        ? card.redemptions.filter((r) => r.status !== 'CANCELLED').length
         : 0;
-      const effectiveTotalCompleted = deliveredCount > 0 ? deliveredCount : (card.totalCompleted || 0);
       return {
         ...card,
-        totalCompleted: effectiveTotalCompleted,
+        totalCompleted: realRedemptionsCount,
       };
     });
 
@@ -1169,5 +1166,196 @@ export class LoyaltyService {
       pendingRedemptionsCount,
       summary,
     };
+  }
+
+  buildPostRedemptionCardData(
+    card: { currentStamps: number },
+    program: { stampsRequired?: number | null; validityDays?: number | null } | null | undefined,
+    rewardType: string,
+    now: Date = new Date(),
+  ) {
+    const isPointsOrCashback =
+      rewardType === 'POINTS_DISCOUNT' || rewardType === 'CASHBACK';
+    const stampsRequired = Math.max(1, Number(program?.stampsRequired || 10));
+    const remainingStamps = isPointsOrCashback
+      ? 0
+      : Math.max(0, (card.currentStamps || 0) - stampsRequired);
+
+    if (remainingStamps > 0) {
+      const validityDays = Number(program?.validityDays || 0);
+      return {
+        currentStamps: remainingStamps,
+        status: remainingStamps >= stampsRequired ? 'COMPLETED' : 'ACTIVE',
+        pointsBalance: 0,
+        cashbackBalance: 0,
+        totalCompleted: { increment: 1 },
+        startedAt: now,
+        expiresAt:
+          validityDays > 0 ? this.calculateExpirationDate(validityDays, now) : null,
+      };
+    }
+
+    return {
+      status: 'REDEEMED',
+      currentStamps: 0,
+      pointsBalance: 0,
+      cashbackBalance: 0,
+      totalCompleted: { increment: 1 },
+      startedAt: null,
+      expiresAt: null,
+    };
+  }
+
+  /**
+   * Concede brinde diretamente pelo painel admin (REDEEM desconta meta levando sobra; COURTESY não desconta selos).
+   */
+  async grantReward(cardId: string, dto: GrantLoyaltyRewardDto) {
+    const storeId = this.tenantContextService.getStoreId();
+    if (!storeId) throw new BadRequestException('Store ID required');
+
+    const mode = dto?.mode || 'REDEEM';
+    const notes = dto?.notes?.trim() || null;
+    const now = new Date();
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const card = await tx.loyaltyCard.findFirst({
+        where: { id: cardId, storeId },
+      });
+      if (!card) {
+        throw new NotFoundException('Cartão de fidelidade não encontrado.');
+      }
+
+      const program = await tx.loyaltyProgram.findUnique({
+        where: { storeId },
+      });
+      const rewardType = program?.type || 'FREE_PRODUCT';
+      const rewardTitle = program?.rewardText || 'Brinde Fidelidade';
+      const stampsRequired = Math.max(1, Number(program?.stampsRequired || 10));
+
+      let updatedCard = card;
+
+      if (mode === 'REDEEM') {
+        const isPointsDiscount = rewardType === 'POINTS_DISCOUNT';
+        const isCashback = rewardType === 'CASHBACK';
+
+        if (isPointsDiscount) {
+          const minPoints = Number((program as any)?.minPointsToRedeem || 1);
+          if (Number(card.pointsBalance || 0) < minPoints) {
+            throw new BadRequestException(
+              `Saldo insuficiente para resgate. Mínimo necessário: ${minPoints} pontos.`,
+            );
+          }
+        } else if (isCashback) {
+          if (Number(card.cashbackBalance || 0) <= 0) {
+            throw new BadRequestException(
+              'Cartão não possui saldo de cashback disponível para resgate.',
+            );
+          }
+        } else if (rewardType !== 'PROGRESSIVE_DISCOUNT') {
+          if ((card.currentStamps || 0) < stampsRequired) {
+            throw new BadRequestException(
+              `Cartão ainda não atingiu a meta de ${stampsRequired} selos para resgate.`,
+            );
+          }
+        }
+
+        if (rewardType !== 'PROGRESSIVE_DISCOUNT') {
+          const postData = this.buildPostRedemptionCardData(
+            card,
+            program,
+            rewardType,
+            now,
+          );
+          const guard = await tx.loyaltyCard.updateMany({
+            where: {
+              id: card.id,
+              storeId,
+              ...(isPointsDiscount || isCashback
+                ? {}
+                : { currentStamps: { gte: stampsRequired } }),
+            },
+            data: postData,
+          });
+          if (guard.count === 0) {
+            throw new BadRequestException(
+              'Não foi possível concluir o resgate: saldo ou meta insuficientes.',
+            );
+          }
+          updatedCard =
+            (await tx.loyaltyCard.findUnique({ where: { id: card.id } })) || card;
+        }
+
+        const redemption = await tx.loyaltyRewardRedemption.create({
+          data: {
+            storeId,
+            loyaltyCardId: card.id,
+            orderId: null,
+            customerPhone: card.customerPhone,
+            customerName: card.customerName,
+            rewardType,
+            rewardTitle,
+            status: 'DELIVERED',
+            deliveredAt: now,
+            notes,
+          },
+        });
+
+        await tx.loyaltyTransaction.create({
+          data: {
+            storeId,
+            loyaltyCardId: card.id,
+            orderId: null,
+            type: 'REDEEM_REWARD',
+            stampsCount:
+              isPointsDiscount || isCashback ? 0 : stampsRequired,
+            pointsAmount: isPointsDiscount ? Number(card.pointsBalance || 0) : 0,
+            cashbackAmount: isCashback ? Number(card.cashbackBalance || 0) : 0,
+            description: notes
+              ? `Brinde resgatado pelo admin: ${rewardTitle} (${notes})`
+              : `Brinde resgatado pelo admin: ${rewardTitle}`,
+          },
+        });
+
+        return { card: updatedCard, redemption };
+      }
+
+      // mode === 'COURTESY': não desconta selos nem altera progresso do ciclo
+      const courtesyNotes = notes || 'Brinde cortesia entregue pelo admin';
+      const redemption = await tx.loyaltyRewardRedemption.create({
+        data: {
+          storeId,
+          loyaltyCardId: card.id,
+          orderId: null,
+          customerPhone: card.customerPhone,
+          customerName: card.customerName,
+          rewardType,
+          rewardTitle,
+          status: 'DELIVERED',
+          deliveredAt: now,
+          notes: courtesyNotes,
+        },
+      });
+
+      await tx.loyaltyTransaction.create({
+        data: {
+          storeId,
+          loyaltyCardId: card.id,
+          orderId: null,
+          type: 'COURTESY_REWARD',
+          stampsCount: 0,
+          description: `Brinde cortesia concedido pelo admin: ${courtesyNotes}`,
+        },
+      });
+
+      return { card: updatedCard, redemption };
+    });
+
+    try {
+      this.eventsGateway.emitToStore(storeId, 'loyalty.refresh', { storeId });
+    } catch (wsErr) {
+      this.logger.error('[Loyalty] Erro ao emitir loyalty.refresh após grantReward', wsErr);
+    }
+
+    return result;
   }
 }

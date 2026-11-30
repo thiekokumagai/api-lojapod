@@ -885,21 +885,50 @@ export class CreateOrderUseCase {
               };
             }
 
-            // Ao resgatar benefícios descartáveis (produto grátis, desconto por pontos, cashback), zera tudo no cartão.
+            // Ao resgatar benefícios de consumo, leva a sobra de selos para o próximo ciclo.
             // Para PROGRESSIVE_DISCOUNT, é acumulativo: NÃO zera os pedidos do cliente!
             let updatedCard = card;
             if (rType !== 'PROGRESSIVE_DISCOUNT') {
+              const now = new Date();
+              const stampsRequired = Math.max(
+                1,
+                Number(program?.stampsRequired || 10),
+              );
+              const remainingStamps =
+                isPointsDiscount || isCashback
+                  ? 0
+                  : Math.max(0, (card.currentStamps || 0) - stampsRequired);
+              const validityDays = Number(program?.validityDays || 0);
+              const nextExpiresAt =
+                remainingStamps > 0 && validityDays > 0
+                  ? new Date(now.getTime() + validityDays * 24 * 60 * 60 * 1000)
+                  : null;
+
               updatedCard = await this.prisma.loyaltyCard.update({
                 where: { id: card.id },
-                data: {
-                  status: 'REDEEMED',
-                  currentStamps: 0,
-                  pointsBalance: 0,
-                  cashbackBalance: 0,
-                  totalCompleted: card.totalCompleted + 1,
-                  startedAt: null,
-                  expiresAt: null,
-                },
+                data:
+                  remainingStamps > 0
+                    ? {
+                        status:
+                          remainingStamps >= stampsRequired
+                            ? 'COMPLETED'
+                            : 'ACTIVE',
+                        currentStamps: remainingStamps,
+                        pointsBalance: 0,
+                        cashbackBalance: 0,
+                        totalCompleted: { increment: 1 },
+                        startedAt: now,
+                        expiresAt: nextExpiresAt,
+                      }
+                    : {
+                        status: 'REDEEMED',
+                        currentStamps: 0,
+                        pointsBalance: 0,
+                        cashbackBalance: 0,
+                        totalCompleted: { increment: 1 },
+                        startedAt: null,
+                        expiresAt: null,
+                      },
               });
             }
 

@@ -15,6 +15,7 @@ import {
 } from '../../../auth/infrastructure/decorators/permissions.decorator';
 import { ReferralsService } from '../../domain/referrals.service';
 import { UpdateReferralProgramDto } from '../../application/dto/update-referral-program.dto';
+import { GetOrCreateCustomerReferralCodeDto } from '../../application/dto/get-or-create-customer-referral-code.dto';
 
 @ApiTags('referrals')
 @ApiBearerAuth('access-token')
@@ -58,5 +59,17 @@ export class ReferralsController {
   @Get('codes')
   async listCodes(@Query('search') search?: string) {
     return this.referralsService.listCodes(search);
+  }
+
+  @Post('codes/for-customer')
+  @RequirePermissions('referrals', 'orders', 'customers')
+  @RequireWritePermissions('referrals', 'customers')
+  async getOrCreateCodeForCustomer(
+    @Body() dto: GetOrCreateCustomerReferralCodeDto,
+  ) {
+    return this.referralsService.getOrCreateCodeForCustomer(
+      dto.phone,
+      dto.customerId,
+    );
   }
 }
