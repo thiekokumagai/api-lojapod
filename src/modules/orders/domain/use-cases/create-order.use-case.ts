@@ -847,8 +847,9 @@ export class CreateOrderUseCase {
           });
 
           if (card) {
+            const effectiveStoreId = savedOrder.storeId || storeId || '';
             const program = await this.prisma.loyaltyProgram.findUnique({
-              where: { storeId: savedOrder.storeId || storeId },
+              where: { storeId: effectiveStoreId },
             });
 
             const rType = loyaltyReward.rewardType;
@@ -858,127 +859,168 @@ export class CreateOrderUseCase {
               'Brinde Fidelidade';
             const isPointsDiscount = rType === 'POINTS_DISCOUNT';
             const isCashback = rType === 'CASHBACK';
+            const now = new Date();
+            const stampsRequired = Math.max(
+              1,
+              Number(program?.stampsRequired || 10),
+            );
+            const minPoints = Math.max(
+              1,
+              Number((program as any)?.minPointsToRedeem || 1),
+            );
+            const isExpired =
+              card.status === 'EXPIRED' ||
+              (card.expiresAt && now.getTime() > new Date(card.expiresAt).getTime());
 
-            // Cria o registro de redenção já com o orderId
-            const createdRedemption =
-              await this.prisma.loyaltyRewardRedemption.create({
-              data: {
-                storeId: savedOrder.storeId || storeId || '',
-                loyaltyCardId: card.id,
-                orderId: savedOrder.id,
-                customerPhone: cleanPhone,
-                customerName: card.customerName || savedOrder.customerName,
-                rewardType: rType,
-                rewardTitle: rTitle,
-                status:
-                  isPointsDiscount || isCashback
-                    ? 'DELIVERED'
-                    : 'PENDING_DELIVERY',
-              },
-            });
-            if (createdRedemption) {
-              savedOrder.loyaltyRedemption = {
-                id: createdRedemption.id,
-                rewardTitle: createdRedemption.rewardTitle,
-                rewardType: createdRedemption.rewardType,
-                status: createdRedemption.status,
-              };
-            }
+            // Validação server-side de elegibilidade antes de qualquer débito ou redenção
+            const isEligible =
+              Boolean(program?.isActive) &&
+              !isExpired &&
+              card.status !== 'REDEEMED' &&
+              (isPointsDiscount
+                ? Number(card.pointsBalance || 0) >= minPoints
+                : isCashback
+                  ? Number(card.cashbackBalance || 0) > 0
+                  : rType === 'PROGRESSIVE_DISCOUNT'
+                    ? (card.currentStamps || 0) >= 1
+                    : (card.currentStamps || 0) >= stampsRequired);
 
-            // Ao resgatar benefícios de consumo, leva a sobra de selos para o próximo ciclo.
-            // Para PROGRESSIVE_DISCOUNT, é acumulativo: NÃO zera os pedidos do cliente!
-            let updatedCard = card;
-            if (rType !== 'PROGRESSIVE_DISCOUNT') {
-              const now = new Date();
-              const stampsRequired = Math.max(
-                1,
-                Number(program?.stampsRequired || 10),
+            if (!isEligible) {
+              console.warn(
+                `[Loyalty] Resgate ignorado no pedido #${savedOrder.id}: cartão ${card.id} inelegível para ${rType}`,
               );
-              const remainingStamps =
-                isPointsDiscount || isCashback
-                  ? 0
-                  : Math.max(0, (card.currentStamps || 0) - stampsRequired);
-              const validityDays = Number(program?.validityDays || 0);
-              const nextExpiresAt =
-                remainingStamps > 0 && validityDays > 0
-                  ? new Date(now.getTime() + validityDays * 24 * 60 * 60 * 1000)
-                  : null;
-
-              updatedCard = await this.prisma.loyaltyCard.update({
-                where: { id: card.id },
-                data:
-                  remainingStamps > 0
-                    ? {
-                        status:
-                          remainingStamps >= stampsRequired
-                            ? 'COMPLETED'
-                            : 'ACTIVE',
-                        currentStamps: remainingStamps,
-                        pointsBalance: 0,
-                        cashbackBalance: 0,
-                        totalCompleted: { increment: 1 },
-                        startedAt: now,
-                        expiresAt: nextExpiresAt,
-                      }
-                    : {
-                        status: 'REDEEMED',
-                        currentStamps: 0,
-                        pointsBalance: 0,
-                        cashbackBalance: 0,
-                        totalCompleted: { increment: 1 },
-                        startedAt: null,
-                        expiresAt: null,
-                      },
-              });
-            }
-
-            // Registra a transação detalhada correspondente
-            if (isPointsDiscount) {
-              await this.prisma.loyaltyTransaction.create({
-                data: {
-                  storeId: savedOrder.storeId || storeId || '',
-                  loyaltyCardId: card.id,
-                  orderId: savedOrder.id,
-                  type: 'USE_POINTS',
-                  pointsAmount: card.pointsBalance,
-                  stampsCount: card.currentStamps,
-                  description: `Desconto por pontos resgatado no Pedido #${savedOrder.id.slice(-6).toUpperCase()}: ${rTitle}`,
-                },
-              });
-            } else if (isCashback) {
-              await this.prisma.loyaltyTransaction.create({
-                data: {
-                  storeId: savedOrder.storeId || storeId || '',
-                  loyaltyCardId: card.id,
-                  orderId: savedOrder.id,
-                  type: 'USE_CASHBACK',
-                  cashbackAmount: card.cashbackBalance,
-                  description: `Saldo de cashback resgatado no Pedido #${savedOrder.id.slice(-6).toUpperCase()}: ${rTitle}`,
-                },
-              });
-            } else if (rType === 'PROGRESSIVE_DISCOUNT') {
-              await this.prisma.loyaltyTransaction.create({
-                data: {
-                  storeId: savedOrder.storeId || storeId || '',
-                  loyaltyCardId: card.id,
-                  orderId: savedOrder.id,
-                  type: 'USE_DISCOUNT',
-                  stampsCount: card.currentStamps,
-                  description: `Desconto progressivo aplicado no Pedido #${savedOrder.id.slice(-6).toUpperCase()}: ${rTitle}`,
-                },
-              });
             } else {
-              // Brinde / Produto grátis
-              await this.prisma.loyaltyTransaction.create({
-                data: {
-                  storeId: savedOrder.storeId || storeId || '',
-                  loyaltyCardId: card.id,
-                  orderId: savedOrder.id,
-                  type: 'REDEEM_REWARD',
-                  stampsCount: card.currentStamps,
-                  description: `Recompensa resgatada no Pedido #${savedOrder.id.slice(-6).toUpperCase()}: ${rTitle}`,
-                },
+              const txResult = await this.prisma.$transaction(async (tx) => {
+                // Trava otimista + débito atômico antes de registrar redenção
+                if (rType !== 'PROGRESSIVE_DISCOUNT') {
+                  const remainingStamps =
+                    isPointsDiscount || isCashback
+                      ? 0
+                      : Math.max(0, (card.currentStamps || 0) - stampsRequired);
+                  const validityDays = Number(program?.validityDays || 0);
+                  const nextExpiresAt =
+                    remainingStamps > 0 && validityDays > 0
+                      ? new Date(
+                          now.getTime() + validityDays * 24 * 60 * 60 * 1000,
+                        )
+                      : null;
+
+                  const guard = await tx.loyaltyCard.updateMany({
+                    where: {
+                      id: card.id,
+                      storeId: effectiveStoreId,
+                      status: { notIn: ['REDEEMED', 'EXPIRED'] },
+                      ...(isPointsDiscount
+                        ? { pointsBalance: { gte: minPoints } }
+                        : isCashback
+                          ? { cashbackBalance: { gt: 0 } }
+                          : { currentStamps: card.currentStamps }),
+                    },
+                    data:
+                      remainingStamps > 0
+                        ? {
+                            status:
+                              remainingStamps >= stampsRequired
+                                ? 'COMPLETED'
+                                : 'ACTIVE',
+                            currentStamps: remainingStamps,
+                            pointsBalance: 0,
+                            cashbackBalance: 0,
+                            totalCompleted: { increment: 1 },
+                            startedAt: now,
+                            expiresAt: nextExpiresAt,
+                          }
+                        : {
+                            status: 'REDEEMED',
+                            currentStamps: 0,
+                            pointsBalance: 0,
+                            cashbackBalance: 0,
+                            totalCompleted: { increment: 1 },
+                            startedAt: null,
+                            expiresAt: null,
+                          },
+                  });
+
+                  if (guard.count === 0) {
+                    return null;
+                  }
+                }
+
+                const createdRedemption =
+                  await tx.loyaltyRewardRedemption.create({
+                    data: {
+                      storeId: effectiveStoreId,
+                      loyaltyCardId: card.id,
+                      orderId: savedOrder.id,
+                      customerPhone: cleanPhone,
+                      customerName: card.customerName || savedOrder.customerName,
+                      rewardType: rType,
+                      rewardTitle: rTitle,
+                      status:
+                        isPointsDiscount || isCashback
+                          ? 'DELIVERED'
+                          : 'PENDING_DELIVERY',
+                    },
+                  });
+
+                if (isPointsDiscount) {
+                  await tx.loyaltyTransaction.create({
+                    data: {
+                      storeId: effectiveStoreId,
+                      loyaltyCardId: card.id,
+                      orderId: savedOrder.id,
+                      type: 'USE_POINTS',
+                      pointsAmount: card.pointsBalance,
+                      stampsCount: card.currentStamps,
+                      description: `Desconto por pontos resgatado no Pedido #${savedOrder.id.slice(-6).toUpperCase()}: ${rTitle}`,
+                    },
+                  });
+                } else if (isCashback) {
+                  await tx.loyaltyTransaction.create({
+                    data: {
+                      storeId: effectiveStoreId,
+                      loyaltyCardId: card.id,
+                      orderId: savedOrder.id,
+                      type: 'USE_CASHBACK',
+                      cashbackAmount: card.cashbackBalance,
+                      description: `Saldo de cashback resgatado no Pedido #${savedOrder.id.slice(-6).toUpperCase()}: ${rTitle}`,
+                    },
+                  });
+                } else if (rType === 'PROGRESSIVE_DISCOUNT') {
+                  await tx.loyaltyTransaction.create({
+                    data: {
+                      storeId: effectiveStoreId,
+                      loyaltyCardId: card.id,
+                      orderId: savedOrder.id,
+                      type: 'USE_DISCOUNT',
+                      stampsCount: card.currentStamps,
+                      description: `Desconto progressivo aplicado no Pedido #${savedOrder.id.slice(-6).toUpperCase()}: ${rTitle}`,
+                    },
+                  });
+                } else {
+                  await tx.loyaltyTransaction.create({
+                    data: {
+                      storeId: effectiveStoreId,
+                      loyaltyCardId: card.id,
+                      orderId: savedOrder.id,
+                      type: 'REDEEM_REWARD',
+                      stampsCount: stampsRequired,
+                      description: `Recompensa resgatada no Pedido #${savedOrder.id.slice(-6).toUpperCase()}: ${rTitle}`,
+                    },
+                  });
+                }
+
+                return createdRedemption;
               });
+
+              if (txResult) {
+                savedOrder.loyaltyRedemption = {
+                  id: txResult.id,
+                  rewardTitle: txResult.rewardTitle,
+                  rewardType: txResult.rewardType,
+                  status: txResult.status,
+                };
+              }
             }
 
             // Notifica via socket

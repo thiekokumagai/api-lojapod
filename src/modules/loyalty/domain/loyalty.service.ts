@@ -468,107 +468,183 @@ export class LoyaltyService {
    */
   async redeemReward(customerPhone: string, payload?: { rewardType?: string; rewardTitle?: string; orderId?: string }) {
     const storeId = this.tenantContextService.getStoreId();
-    if (!storeId) throw new Error('Store ID required');
+    if (!storeId) throw new BadRequestException('Store ID required');
 
     const cleanPhone = this.cleanPhone(customerPhone);
-    const card = await this.prisma.loyaltyCard.findUnique({
-      where: {
-        storeId_customerPhone: {
-          storeId,
-          customerPhone: cleanPhone,
-        },
-      },
-    });
+    const now = new Date();
 
-    if (!card) {
-      throw new Error('Cartão de fidelidade não encontrado para este telefone.');
-    }
+    const { card, updated, redemption, rewardTitle, rewardType, program } =
+      await this.prisma.$transaction(async (tx) => {
+        const foundCard = await tx.loyaltyCard.findUnique({
+          where: {
+            storeId_customerPhone: {
+              storeId,
+              customerPhone: cleanPhone,
+            },
+          },
+        });
 
-    const program = await this.getProgram();
-    const rewardTitle = payload?.rewardTitle || program?.rewardText || 'Brinde Fidelidade';
-    const rewardType = payload?.rewardType || program?.type || 'FREE_PRODUCT';
+        if (!foundCard) {
+          throw new BadRequestException(
+            'Cartão de fidelidade não encontrado para este telefone.',
+          );
+        }
 
-    const isPointsDiscount = rewardType === 'POINTS_DISCOUNT';
-    const isCashback = rewardType === 'CASHBACK';
+        const program = await tx.loyaltyProgram.findUnique({
+          where: { storeId },
+        });
+        if (!program || !program.isActive) {
+          throw new BadRequestException(
+            'Programa de fidelidade inativo nesta loja.',
+          );
+        }
 
-    if (isPointsDiscount) {
-      const minPoints = (program as any)?.minPointsToRedeem || 0;
-      if (minPoints > 0 && Number(card.pointsBalance) < minPoints) {
-        throw new Error(`Saldo insuficiente para resgatar desconto. Mínimo necessário: ${minPoints} pontos.`);
-      }
-    }
+        const isExpired =
+          foundCard.status === 'EXPIRED' ||
+          (foundCard.expiresAt && this.isDateExpired(foundCard.expiresAt));
+        if (isExpired || foundCard.status === 'REDEEMED') {
+          throw new BadRequestException(
+            'Cartão de fidelidade expirado ou já resgatado.',
+          );
+        }
 
-    // Cria registro de resgate para registrar o benefício resgatado/utilizado no pedido
-    const redemption = await this.prisma.loyaltyRewardRedemption.create({
-      data: {
-        storeId,
-        loyaltyCardId: card.id,
-        orderId: payload?.orderId || null,
-        customerPhone: cleanPhone,
-        customerName: card.customerName,
-        rewardType,
-        rewardTitle,
-        status: (isPointsDiscount || isCashback) ? 'DELIVERED' : 'PENDING_DELIVERY',
-      },
-    });
+        const rTitle =
+          payload?.rewardTitle || program.rewardText || 'Brinde Fidelidade';
+        const rType = payload?.rewardType || program.type || 'FREE_PRODUCT';
+        const isPointsDiscount = rType === 'POINTS_DISCOUNT';
+        const isCashback = rType === 'CASHBACK';
+        const stampsRequired = Math.max(1, Number(program.stampsRequired || 10));
+        const minPoints = Math.max(
+          1,
+          Number((program as any)?.minPointsToRedeem || 1),
+        );
 
-    // Ao resgatar benefícios de consumo, leva a sobra de selos para o próximo ciclo.
-    // Para PROGRESSIVE_DISCOUNT, é acumulativo: NÃO zera os pedidos do cliente!
-    let updated = card;
-    if (rewardType !== 'PROGRESSIVE_DISCOUNT') {
-      const postRedemptionData = this.buildPostRedemptionCardData(
-        card,
-        program,
-        rewardType,
-        new Date(),
-      );
-      updated = await this.prisma.loyaltyCard.update({
-        where: { id: card.id },
-        data: postRedemptionData,
+        if (isPointsDiscount) {
+          if (Number(foundCard.pointsBalance || 0) < minPoints) {
+            throw new BadRequestException(
+              `Saldo insuficiente para resgatar desconto. Mínimo necessário: ${minPoints} pontos.`,
+            );
+          }
+        } else if (isCashback) {
+          if (Number(foundCard.cashbackBalance || 0) <= 0) {
+            throw new BadRequestException(
+              'Cartão não possui saldo de cashback disponível para resgate.',
+            );
+          }
+        } else if (rType === 'PROGRESSIVE_DISCOUNT') {
+          if ((foundCard.currentStamps || 0) < 1) {
+            throw new BadRequestException(
+              'Cartão ainda não possui pedidos suficientes para desconto progressivo.',
+            );
+          }
+        } else {
+          if ((foundCard.currentStamps || 0) < stampsRequired) {
+            throw new BadRequestException(
+              `Cartão ainda não atingiu a meta de ${stampsRequired} selos para resgate.`,
+            );
+          }
+        }
+
+        let updatedCard = foundCard;
+        if (rType !== 'PROGRESSIVE_DISCOUNT') {
+          const postRedemptionData = this.buildPostRedemptionCardData(
+            foundCard,
+            program,
+            rType,
+            now,
+          );
+          const guard = await tx.loyaltyCard.updateMany({
+            where: {
+              id: foundCard.id,
+              storeId,
+              status: { notIn: ['REDEEMED', 'EXPIRED'] },
+              ...(isPointsDiscount
+                ? { pointsBalance: { gte: minPoints } }
+                : isCashback
+                  ? { cashbackBalance: { gt: 0 } }
+                  : { currentStamps: foundCard.currentStamps }),
+            },
+            data: postRedemptionData,
+          });
+          if (guard.count === 0) {
+            throw new BadRequestException(
+              'Este benefício de fidelidade já foi resgatado ou não possui saldo suficiente.',
+            );
+          }
+          updatedCard =
+            (await tx.loyaltyCard.findUnique({ where: { id: foundCard.id } })) ||
+            foundCard;
+        }
+
+        const createdRedemption = await tx.loyaltyRewardRedemption.create({
+          data: {
+            storeId,
+            loyaltyCardId: foundCard.id,
+            orderId: payload?.orderId || null,
+            customerPhone: cleanPhone,
+            customerName: foundCard.customerName,
+            rewardType: rType,
+            rewardTitle: rTitle,
+            status:
+              isPointsDiscount || isCashback ? 'DELIVERED' : 'PENDING_DELIVERY',
+          },
+        });
+
+        if (isPointsDiscount) {
+          await tx.loyaltyTransaction.create({
+            data: {
+              storeId,
+              loyaltyCardId: foundCard.id,
+              orderId: payload?.orderId || null,
+              type: 'USE_POINTS',
+              pointsAmount: foundCard.pointsBalance,
+              description: `Desconto por pontos resgatado: ${rTitle}`,
+            },
+          });
+        } else if (isCashback) {
+          await tx.loyaltyTransaction.create({
+            data: {
+              storeId,
+              loyaltyCardId: foundCard.id,
+              orderId: payload?.orderId || null,
+              type: 'USE_CASHBACK',
+              cashbackAmount: foundCard.cashbackBalance,
+              description: `Saldo de cashback resgatado: ${rTitle}`,
+            },
+          });
+        } else if (rType === 'PROGRESSIVE_DISCOUNT') {
+          await tx.loyaltyTransaction.create({
+            data: {
+              storeId,
+              loyaltyCardId: foundCard.id,
+              orderId: payload?.orderId || null,
+              type: 'USE_DISCOUNT',
+              stampsCount: foundCard.currentStamps,
+              description: `Desconto progressivo aplicado: ${rTitle}`,
+            },
+          });
+        } else {
+          await tx.loyaltyTransaction.create({
+            data: {
+              storeId,
+              loyaltyCardId: foundCard.id,
+              orderId: payload?.orderId || null,
+              type: 'REDEEM_REWARD',
+              stampsCount: stampsRequired,
+              description: `Recompensa resgatada: ${rTitle}`,
+            },
+          });
+        }
+
+        return {
+          card: foundCard,
+          updated: updatedCard,
+          redemption: createdRedemption,
+          rewardTitle: rTitle,
+          rewardType: rType,
+          program,
+        };
       });
-    }
-
-    if (isPointsDiscount) {
-      await this.prisma.loyaltyTransaction.create({
-        data: {
-          storeId,
-          loyaltyCardId: card.id,
-          type: 'USE_POINTS',
-          pointsAmount: card.pointsBalance,
-          description: `Desconto por pontos resgatado: ${rewardTitle}`,
-        },
-      });
-    } else if (isCashback) {
-      await this.prisma.loyaltyTransaction.create({
-        data: {
-          storeId,
-          loyaltyCardId: card.id,
-          type: 'USE_CASHBACK',
-          cashbackAmount: card.cashbackBalance,
-          description: `Saldo de cashback resgatado: ${rewardTitle}`,
-        },
-      });
-    } else if (rewardType === 'PROGRESSIVE_DISCOUNT') {
-      await this.prisma.loyaltyTransaction.create({
-        data: {
-          storeId,
-          loyaltyCardId: card.id,
-          type: 'USE_DISCOUNT',
-          stampsCount: card.currentStamps,
-          description: `Desconto progressivo aplicado: ${rewardTitle}`,
-        },
-      });
-    } else {
-      await this.prisma.loyaltyTransaction.create({
-        data: {
-          storeId,
-          loyaltyCardId: card.id,
-          type: 'REDEEM_REWARD',
-          stampsCount: card.currentStamps,
-          description: `Recompensa resgatada: ${rewardTitle}`,
-        },
-      });
-    }
 
     // 🔔 NOTIFICAÇÃO EM TEMPO REAL VIA WEBSOCKET PARA O ADMIN
     try {
@@ -1260,6 +1336,10 @@ export class LoyaltyService {
         }
 
         if (rewardType !== 'PROGRESSIVE_DISCOUNT') {
+          const minPoints = Math.max(
+            1,
+            Number((program as any)?.minPointsToRedeem || 1),
+          );
           const postData = this.buildPostRedemptionCardData(
             card,
             program,
@@ -1270,9 +1350,12 @@ export class LoyaltyService {
             where: {
               id: card.id,
               storeId,
-              ...(isPointsDiscount || isCashback
-                ? {}
-                : { currentStamps: { gte: stampsRequired } }),
+              status: { notIn: ['REDEEMED', 'EXPIRED'] },
+              ...(isPointsDiscount
+                ? { pointsBalance: { gte: minPoints } }
+                : isCashback
+                  ? { cashbackBalance: { gt: 0 } }
+                  : { currentStamps: card.currentStamps }),
             },
             data: postData,
           });

@@ -188,7 +188,8 @@ describe('LoyaltyService — bugs, sobra de selos e grantReward (api-lojapod)', 
         where: expect.objectContaining({
           id: 'card-1',
           storeId: 'store-1',
-          currentStamps: { gte: 10 },
+          status: { notIn: ['REDEEMED', 'EXPIRED'] },
+          currentStamps: 11,
         }),
         data: expect.objectContaining({
           currentStamps: 1,
@@ -275,5 +276,104 @@ describe('LoyaltyService — bugs, sobra de selos e grantReward (api-lojapod)', 
     await expect(
       service.grantReward('card-3', { mode: 'REDEEM' }),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  it('(sec) redeemReward rejeita cartão sem meta/saldo sem criar LoyaltyRewardRedemption', async () => {
+    const { service, prisma } = makeService();
+    prisma.loyaltyCard.findUnique.mockResolvedValue({
+      id: 'card-zero',
+      storeId: 'store-1',
+      customerPhone: '67999998888',
+      currentStamps: 0,
+      pointsBalance: 0,
+      cashbackBalance: 0,
+      status: 'ACTIVE',
+      expiresAt: null,
+    });
+    prisma.loyaltyProgram.findUnique.mockResolvedValue({
+      isActive: true,
+      type: 'FREE_PRODUCT',
+      stampsRequired: 10,
+      rewardText: 'Ganhe 1 Pod',
+    });
+
+    await expect(
+      service.redeemReward('67999998888', { rewardType: 'FREE_PRODUCT' }),
+    ).rejects.toThrow(BadRequestException);
+    expect(prisma.loyaltyRewardRedemption.create).not.toHaveBeenCalled();
+  });
+
+  it('(sec) redeemReward usa trava otimista currentStamps exato (2+ ciclos) e bloqueia double-spend quando count === 0', async () => {
+    const { service, prisma } = makeService();
+    prisma.loyaltyCard.findUnique.mockResolvedValue({
+      id: 'card-21',
+      storeId: 'store-1',
+      customerPhone: '67999998888',
+      currentStamps: 21,
+      pointsBalance: 0,
+      cashbackBalance: 0,
+      status: 'COMPLETED',
+      expiresAt: null,
+    });
+    prisma.loyaltyProgram.findUnique.mockResolvedValue({
+      isActive: true,
+      type: 'FREE_PRODUCT',
+      stampsRequired: 10,
+      validityDays: 30,
+      rewardText: 'Ganhe 1 Pod',
+    });
+    prisma.loyaltyCard.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.redeemReward('67999998888', { rewardType: 'FREE_PRODUCT' }),
+    ).rejects.toThrow(BadRequestException);
+
+    expect(prisma.loyaltyCard.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: 'card-21',
+          storeId: 'store-1',
+          status: { notIn: ['REDEEMED', 'EXPIRED'] },
+          currentStamps: 21,
+        }),
+      }),
+    );
+    expect(prisma.loyaltyRewardRedemption.create).not.toHaveBeenCalled();
+  });
+
+  it('(sec) grantReward bloqueia double-spend em CASHBACK quando updateMany retorna count === 0', async () => {
+    const { service, prisma } = makeService();
+    prisma.loyaltyCard.findFirst.mockResolvedValue({
+      id: 'card-cb',
+      storeId: 'store-1',
+      customerPhone: '67999998888',
+      currentStamps: 0,
+      pointsBalance: 0,
+      cashbackBalance: 25,
+      status: 'ACTIVE',
+    });
+    prisma.loyaltyProgram.findUnique.mockResolvedValue({
+      isActive: true,
+      type: 'CASHBACK',
+      stampsRequired: 10,
+      rewardText: 'Cashback',
+    });
+    prisma.loyaltyCard.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.grantReward('card-cb', { mode: 'REDEEM' }),
+    ).rejects.toThrow(BadRequestException);
+
+    expect(prisma.loyaltyCard.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: 'card-cb',
+          storeId: 'store-1',
+          status: { notIn: ['REDEEMED', 'EXPIRED'] },
+          cashbackBalance: { gt: 0 },
+        }),
+      }),
+    );
+    expect(prisma.loyaltyRewardRedemption.create).not.toHaveBeenCalled();
   });
 });
