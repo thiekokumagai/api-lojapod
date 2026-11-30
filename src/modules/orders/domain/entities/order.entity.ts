@@ -145,6 +145,10 @@ export class Order {
     totalCompleted: number;
     currentTierPercent: number;
     status: string;
+    /** Quanto este pedido ainda vai render quando for pago/concluído (0 se já creditado ou não pontua). */
+    pendingStamps: number;
+    pendingPoints: number;
+    pendingCashback: number;
   } | null;
 
   items?: OrderItem[];

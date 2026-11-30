@@ -6,6 +6,14 @@ import { ManualAdjustStampDto } from '../application/dto/manual-adjust-stamp.dto
 import { GrantLoyaltyRewardDto } from '../application/dto/grant-loyalty-reward.dto';
 import { getZonedStartAndEndDates } from '../../../common/utils/date.utils';
 import { EventsGateway } from '../../events/events.gateway';
+import { calculateLoyaltyEarning } from './utils/calculate-loyalty-earning';
+
+/** Dados do pedido usados para prever quanto ele vai render na fidelidade. */
+export interface LoyaltyStatusOrderRef {
+  id?: string | null;
+  totalOrder?: unknown;
+  status?: string | null;
+}
 
 @Injectable()
 export class LoyaltyService {
@@ -209,6 +217,7 @@ export class LoyaltyService {
   async getOrderLoyaltyStatus(
     customerPhone?: string | null,
     storeIdOverride?: string | null,
+    order?: LoyaltyStatusOrderRef | null,
   ) {
     try {
       const storeId = storeIdOverride || this.tenantContextService.getStoreId();
@@ -279,6 +288,8 @@ export class LoyaltyService {
         }
       }
 
+      const pending = await this.getPendingOrderEarning(storeId, program, order);
+
       return {
         programType: program.type,
         rewardText: program.rewardText,
@@ -289,6 +300,9 @@ export class LoyaltyService {
         totalCompleted: card?.totalCompleted || 0,
         currentTierPercent,
         status: !card ? 'NEW' : isExpired ? 'EXPIRED' : card.status,
+        pendingStamps: pending?.stamps ?? 0,
+        pendingPoints: pending?.points ?? 0,
+        pendingCashback: pending?.cashback ?? 0,
       };
     } catch (err) {
       this.logger.error(
@@ -297,6 +311,42 @@ export class LoyaltyService {
       );
       return null;
     }
+  }
+
+  /**
+   * Quanto o pedido ainda vai render quando for pago/concluído.
+   * Zero quando o pedido já foi creditado (reimpressão), foi cancelado, usou brinde
+   * descartável ou não atinge o valor mínimo — mesmas regras de processOrderCompleted.
+   */
+  private async getPendingOrderEarning(
+    storeId: string,
+    program: Parameters<typeof calculateLoyaltyEarning>[0],
+    order?: LoyaltyStatusOrderRef | null,
+  ) {
+    if (!order?.id || order.status === 'CANCELLED') return null;
+
+    const earning = calculateLoyaltyEarning(program, order.totalOrder);
+    if (!earning) return null;
+
+    const [existingEarn, redemption] = await Promise.all([
+      this.prisma.loyaltyTransaction.findFirst({
+        where: {
+          storeId,
+          orderId: order.id,
+          type: { in: ['EARN_STAMP', 'EARN_POINTS', 'EARN_CASHBACK'] },
+        },
+        select: { id: true },
+      }),
+      this.prisma.loyaltyRewardRedemption.findFirst({
+        where: { storeId, orderId: order.id },
+        select: { rewardType: true },
+      }),
+    ]);
+
+    if (existingEarn) return null;
+    if (redemption && redemption.rewardType !== 'PROGRESSIVE_DISCOUNT') return null;
+
+    return earning;
   }
 
   /**
@@ -319,9 +369,8 @@ export class LoyaltyService {
       return;
     }
 
-    const orderAmount = Number(order.totalOrder || 0);
-    const minOrderVal = Number(program.minOrderValue || 0);
-    if (orderAmount < minOrderVal) {
+    const earning = calculateLoyaltyEarning(program, order.totalOrder);
+    if (!earning) {
       this.logger.log(`Pedido ${order.id} abaixo do valor mínimo para pontuar no programa de fidelidade.`);
       return;
     }
@@ -382,8 +431,8 @@ export class LoyaltyService {
     const newExpiresAt = this.calculateExpirationDate(program.validityDays, now);
 
     // Cálculos dependendo do tipo de programa
-    const pointsToAdd = Math.round(orderAmount * Number(program.pointsPerReal || 1));
-    const cashbackToAdd = Math.round(orderAmount * (Number(program.cashbackPercent || 5) / 100) * 100) / 100;
+    const pointsToAdd = earning.points;
+    const cashbackToAdd = earning.cashback;
 
     const hasFreeProductReward = program.type === 'FREE_PRODUCT' || program.type === 'HYBRID';
 

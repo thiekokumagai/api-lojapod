@@ -21,7 +21,7 @@ export class ReprintOrderUseCase {
 
     const printStoreId = order.storeId || this.tenantContextService.getStoreId() || "1";
     const loyaltyStatus = this.loyaltyService?.getOrderLoyaltyStatus
-      ? await this.loyaltyService.getOrderLoyaltyStatus(order.customerPhone, printStoreId)
+      ? await this.loyaltyService.getOrderLoyaltyStatus(order.customerPhone, printStoreId, order)
       : null;
 
     this.printGateway.emitNovoPedido(printStoreId, { ...order, loyaltyStatus });

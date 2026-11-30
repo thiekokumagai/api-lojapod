@@ -1231,6 +1231,7 @@ export class CreateOrderUseCase {
             ? await this.loyaltyService.getOrderLoyaltyStatus(
                 savedOrder.customerPhone,
                 savedOrder.storeId || storeId,
+                savedOrder,
               )
             : null;
           savedOrder.loyaltyStatus = loyaltyStatus;

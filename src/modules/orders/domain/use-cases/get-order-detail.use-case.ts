@@ -16,7 +16,7 @@ export class GetOrderDetailUseCase {
       throw new NotFoundException(`Order with ID ${id} not found`);
     }
     order.loyaltyStatus = this.loyaltyService?.getOrderLoyaltyStatus
-      ? await this.loyaltyService.getOrderLoyaltyStatus(order.customerPhone, order.storeId)
+      ? await this.loyaltyService.getOrderLoyaltyStatus(order.customerPhone, order.storeId, order)
       : null;
     return order;
   }
