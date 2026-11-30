@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from '../../../prisma/prisma.module';
 import { LoyaltyModule } from '../loyalty/loyalty.module';
+import { ReferralsModule } from '../referrals/referrals.module';
 import { CouriersController } from './infrastructure/controllers/couriers.controller';
 import { CourierSettlementController } from './infrastructure/controllers/courier-settlement.controller';
 import { PublicCourierRouteController } from './infrastructure/controllers/public-courier-route.controller';
@@ -20,7 +21,7 @@ import { GetPublicCourierRouteUseCase } from './domain/use-cases/get-public-cour
 import { StartPublicCourierRouteUseCase } from './domain/use-cases/start-public-courier-route.use-case';
 
 @Module({
-  imports: [PrismaModule, LoyaltyModule],
+  imports: [PrismaModule, LoyaltyModule, ReferralsModule],
   // PublicCourierRouteController e CourierSettlementController primeiro para rotas específicas não caírem em :id
   controllers: [PublicCourierRouteController, CourierSettlementController, CouriersController],
   providers: [

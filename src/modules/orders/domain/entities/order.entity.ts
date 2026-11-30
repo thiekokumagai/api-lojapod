@@ -67,6 +67,9 @@ export class Order {
   couponDiscount: number;
   couponFreightDiscount: number;
   receiptDiscount: number;
+  referralCodeUsed?: string | null;
+  referralDiscount?: number;
+  referralCreditUsed?: number;
   receiptSurcharge: number;
 
   amountProvided?: number | null;

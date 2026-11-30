@@ -253,6 +253,8 @@ export interface PublicOrderTotalsInput {
   paymentIsPix: boolean;
   pixDiscountPercent: number;
   loyaltyCap: number;
+  referralDiscount?: number;
+  referralCreditUsed?: number;
 }
 
 /** Confere as partes do pedido e devolve o total que o servidor vai gravar (e cobrar). */
@@ -296,7 +298,11 @@ export function assertPublicOrderTotals(input: PublicOrderTotalsInput): {
   // Mesma conta da loja: o desconto de fidelidade e o cupom nunca deixam os produtos negativos
   const productsAfterDiscounts = Math.max(
     0,
-    itemsSum - n(input.couponDiscount) - n(input.receiptDiscount),
+    itemsSum -
+      n(input.couponDiscount) -
+      n(input.receiptDiscount) -
+      Math.max(0, n(input.referralDiscount)) -
+      Math.max(0, n(input.referralCreditUsed)),
   );
   const expected = round2(
     Math.max(

@@ -20,13 +20,14 @@ import { UsersModule } from '../users/users.module';
 import { PrintModule } from '../print/print.module';
 import { PushNotificationService } from '../../shared/services/push-notification.service';
 import { LoyaltyModule } from '../loyalty/loyalty.module';
+import { ReferralsModule } from '../referrals/referrals.module';
 import { UberModule } from '../uber/uber.module';
 import { UnpaidOnlineOrdersCronService } from './infrastructure/cron/unpaid-online-orders.cron.service';
 import { PublicFreightService } from './domain/services/public-freight.service';
 import { GoogleRoutesClient } from './infrastructure/google-routes.client';
 
 @Module({
-  imports: [SettingsModule, CouponsModule, UsersModule, PrintModule, LoyaltyModule, UberModule],
+  imports: [SettingsModule, CouponsModule, UsersModule, PrintModule, LoyaltyModule, ReferralsModule, UberModule],
   controllers: [OrdersController, StoreOrdersController],
   providers: [
     PushNotificationService,

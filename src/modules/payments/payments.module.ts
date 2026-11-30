@@ -9,11 +9,12 @@ import { MercadoPagoClient } from './infrastructure/adapters/mercadopago.client'
 import { EventsModule } from '../events/events.module';
 import { PrintModule } from '../print/print.module';
 import { LoyaltyModule } from '../loyalty/loyalty.module';
+import { ReferralsModule } from '../referrals/referrals.module';
 import { SettingsModule } from '../settings/settings.module';
 import { PushNotificationService } from '../../shared/services/push-notification.service';
 
 @Module({
-  imports: [EventsModule, PrintModule, LoyaltyModule, SettingsModule],
+  imports: [EventsModule, PrintModule, LoyaltyModule, ReferralsModule, SettingsModule],
   controllers: [PaymentsController],
   providers: [
     PaymentsService,

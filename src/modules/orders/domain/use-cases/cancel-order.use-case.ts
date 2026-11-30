@@ -2,12 +2,14 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  Optional,
 } from '@nestjs/common';
 import { IOrdersRepository } from '../repositories/iorders.repository';
 import { Order } from '../entities/order.entity';
 import { PrismaService } from '../../../../../prisma/prisma.service';
 import { EventsGateway } from '../../../events/events.gateway';
 import { LoyaltyService } from '../../../loyalty/domain/loyalty.service';
+import { ReferralsService } from '../../../referrals/domain/referrals.service';
 import { buildCancelImpact, loadOrderRoute, OrderRouteInfo } from '../../../couriers/domain/utils/courier-fee';
 
 @Injectable()
@@ -17,6 +19,7 @@ export class CancelOrderUseCase {
     private readonly eventsGateway: EventsGateway,
     private readonly prisma: PrismaService,
     private readonly loyaltyService: LoyaltyService,
+    @Optional() private readonly referralsService?: ReferralsService,
   ) {}
 
   async execute(
@@ -52,6 +55,7 @@ export class CancelOrderUseCase {
       // Reverte resgates ou pontuações de fidelidade vinculadas ao pedido cancelado
       try {
         await this.loyaltyService.revertOrderLoyalty(id);
+        await this.referralsService?.revertOrderReferral(id);
       } catch (loyaltyErr) {
         console.error('[CancelOrder] Erro ao reverter fidelidade do pedido:', loyaltyErr);
       }

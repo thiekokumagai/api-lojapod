@@ -274,4 +274,29 @@ export class CreateOrderDto {
     rewardTitle: string;
     discountValue?: number;
   };
+
+  @ApiPropertyOptional({
+    example: 'AB12CD',
+    description: 'Código de indicação aplicado na 1ª compra',
+  })
+  @IsOptional()
+  @IsString()
+  referralCode?: string;
+
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Usar saldo acumulado de indicações neste pedido',
+  })
+  @IsOptional()
+  @IsBoolean()
+  useReferralCredit?: boolean;
+
+  @ApiPropertyOptional({
+    example: 10.0,
+    description: 'Valor opcional de saldo de indicação desejado (validado no servidor)',
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  referralCreditAmount?: number;
 }

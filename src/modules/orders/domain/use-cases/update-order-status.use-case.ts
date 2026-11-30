@@ -16,6 +16,7 @@ import { Order, OrderStatus, PaymentStatus } from '../entities/order.entity';
 import { ISettingsRepository } from '../../../settings/domain/repositories/isettings.repository';
 import { EventsGateway } from '../../../events/events.gateway';
 import { LoyaltyService } from '../../../loyalty/domain/loyalty.service';
+import { ReferralsService } from '../../../referrals/domain/referrals.service';
 import { UberDirectService } from '../../../uber/uber-direct.service';
 import { isOrderPaid } from '../utils/order-paid';
 import { pixTerminalPaymentType } from '../utils/pix-terminal';
@@ -28,6 +29,7 @@ export class UpdateOrderStatusUseCase {
     private readonly eventsGateway: EventsGateway,
     private readonly loyaltyService: LoyaltyService,
     private readonly uberDirectService: UberDirectService,
+    @Optional() private readonly referralsService?: ReferralsService,
     // Opcional só para os testes que montam o use case à mão; no app o Nest sempre injeta.
     @Optional() private readonly prisma?: PrismaService,
   ) {}
@@ -103,6 +105,7 @@ export class UpdateOrderStatusUseCase {
         // Reverte resgates ou pontuações de fidelidade vinculadas ao pedido cancelado
         try {
           await this.loyaltyService.revertOrderLoyalty(id);
+          await this.referralsService?.revertOrderReferral(id);
         } catch (loyaltyErr) {
           console.error('[UpdateOrderStatus] Erro ao reverter fidelidade do pedido cancelado:', loyaltyErr);
         }
@@ -373,6 +376,7 @@ export class UpdateOrderStatusUseCase {
       if (wasEarned && !isNowEarned) {
         try {
           await this.loyaltyService.revertOrderLoyalty(id);
+          await this.referralsService?.revertOrderReferral(id);
         } catch (loyaltyErr) {
           console.error('[UpdateOrderStatus] Erro ao estornar fidelidade ao voltar pedido para Pendente:', loyaltyErr);
         }
@@ -392,6 +396,9 @@ export class UpdateOrderStatusUseCase {
           totalOrder: savedOrder.totalOrder,
         }).catch((err) => {
           console.error('[Loyalty] Erro ao processar selo de fidelidade:', err);
+        });
+        this.referralsService?.rewardReferralForOrder(savedOrder.id).catch((err) => {
+          console.error('[Referrals] Erro ao liberar prêmio de indicação:', err);
         });
       }
 

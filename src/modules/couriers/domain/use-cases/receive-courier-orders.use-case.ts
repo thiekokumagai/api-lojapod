@@ -1,7 +1,8 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../../../prisma/prisma.service';
 import { EventsGateway } from '../../../events/events.gateway';
 import { LoyaltyService } from '../../../loyalty/domain/loyalty.service';
+import { ReferralsService } from '../../../referrals/domain/referrals.service';
 import {
   computeSettlementPayment,
   type PaymentRule,
@@ -29,6 +30,7 @@ export class ReceiveCourierOrdersUseCase {
     private readonly prisma: PrismaService,
     private readonly eventsGateway: EventsGateway,
     private readonly loyaltyService: LoyaltyService,
+    @Optional() private readonly referralsService?: ReferralsService,
   ) {}
 
   async execute(params: { items: ReceiveCourierOrderItem[]; storeId?: string | null }) {
@@ -125,6 +127,9 @@ export class ReceiveCourierOrdersUseCase {
           totalOrder: payment.totalOrder,
         })
         .catch((err: unknown) => console.error('[Loyalty] Erro ao processar fidelidade no acerto do motoboy:', err));
+      this.referralsService
+        ?.rewardReferralForOrder(order.id)
+        .catch((err: unknown) => console.error('[Referrals] Erro ao liberar prêmio no acerto do motoboy:', err));
     }
 
     return {

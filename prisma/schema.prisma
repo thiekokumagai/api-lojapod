@@ -36,6 +36,10 @@ model Store {
   loyaltyProgram            LoyaltyProgram?
   loyaltyRedemptions        LoyaltyRewardRedemption[]
   loyaltyTransactions       LoyaltyTransaction[]
+  referralProgram           ReferralProgram?
+  referralCodes             ReferralCode[]
+  referrals                 Referral[]
+  referralTransactions      ReferralCreditTransaction[]
   orderBumps                OrderBump[]
   orders                    Order[]
   products                  Product[]
@@ -533,7 +537,11 @@ model Order {
   uberDeliveryStatus    String?
   uberTrackingUrl       String?                  @db.Text
   uberBatchId           String?
+  referralCodeUsed      String?
+  referralDiscount      Decimal                  @default(0.00) @db.Decimal(10, 2)
+  referralCreditUsed    Decimal                  @default(0.00) @db.Decimal(10, 2)
   loyaltyRedemption     LoyaltyRewardRedemption?
+  referral              Referral?
   items                 OrderItem[]
   coupon                Coupon?                  @relation(fields: [couponId], references: [id])
   courierTransaction    CourierTransaction?      @relation(fields: [courierTransactionId], references: [id])
@@ -1061,4 +1069,82 @@ enum StockMovementType {
 enum CourierTransactionType {
   FEE
   PAYMENT
+}
+
+model ReferralProgram {
+  id                    String   @id @default(uuid())
+  storeId               String   @unique
+  isActive              Boolean  @default(false)
+  referredDiscountType  String   @default("FIXED")
+  referredDiscountValue Decimal  @default(10.00) @db.Decimal(10, 2)
+  referrerRewardValue   Decimal  @default(10.00) @db.Decimal(10, 2)
+  minOrderValue         Decimal  @default(0.00) @db.Decimal(10, 2)
+  maxRewardsPerMonth    Int      @default(20)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  store                 Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  @@map("referral_programs")
+}
+
+model ReferralCode {
+  id             String                      @id @default(uuid())
+  storeId        String
+  code           String
+  customerPhone  String
+  customerId     String?
+  creditBalance  Decimal                     @default(0.00) @db.Decimal(10, 2)
+  totalReferrals Int                         @default(0)
+  totalEarned    Decimal                     @default(0.00) @db.Decimal(10, 2)
+  totalUsed      Decimal                     @default(0.00) @db.Decimal(10, 2)
+  createdAt      DateTime                    @default(now())
+  updatedAt      DateTime                    @updatedAt
+  store          Store                       @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  referrals      Referral[]
+  transactions   ReferralCreditTransaction[]
+
+  @@unique([storeId, code])
+  @@unique([storeId, customerPhone])
+  @@index([storeId, customerPhone])
+  @@map("referral_codes")
+}
+
+model Referral {
+  id                      String       @id @default(uuid())
+  storeId                 String
+  referralCodeId          String
+  referrerPhone           String
+  referredPhone           String
+  orderId                 String       @unique
+  referredDiscountApplied Decimal      @default(0.00) @db.Decimal(10, 2)
+  referrerRewardAmount    Decimal      @default(0.00) @db.Decimal(10, 2)
+  status                  String       @default("PENDING")
+  rewardedAt              DateTime?
+  createdAt               DateTime     @default(now())
+  updatedAt               DateTime     @updatedAt
+  store                   Store        @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  referralCode            ReferralCode @relation(fields: [referralCodeId], references: [id], onDelete: Cascade)
+  order                   Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([storeId, status])
+  @@index([storeId, referredPhone])
+  @@index([storeId, referralCodeId, createdAt])
+  @@map("referrals")
+}
+
+model ReferralCreditTransaction {
+  id             String       @id @default(uuid())
+  storeId        String
+  referralCodeId String
+  orderId        String?
+  type           String
+  amount         Decimal      @db.Decimal(10, 2)
+  description    String?
+  createdAt      DateTime     @default(now())
+  store          Store        @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  referralCode   ReferralCode @relation(fields: [referralCodeId], references: [id], onDelete: Cascade)
+
+  @@index([storeId, referralCodeId])
+  @@index([storeId, orderId])
+  @@map("referral_credit_transactions")
 }

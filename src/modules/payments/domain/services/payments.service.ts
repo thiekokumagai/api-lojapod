@@ -3,12 +3,14 @@ import {
   BadRequestException,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../../../../prisma/prisma.service';
 import { PaymentGatewayFactory } from './payment-gateway.factory';
 import { EventsGateway } from '../../../events/events.gateway';
 import { PrintGateway } from '../../../print/print.gateway';
 import { LoyaltyService } from '../../../loyalty/domain/loyalty.service';
+import { ReferralsService } from '../../../referrals/domain/referrals.service';
 import { PushNotificationService } from '../../../../shared/services/push-notification.service';
 import { sameAmount } from '../utils/order-amount';
 
@@ -29,6 +31,7 @@ export class PaymentsService {
     private readonly printGateway: PrintGateway,
     private readonly loyaltyService: LoyaltyService,
     private readonly pushNotificationService: PushNotificationService,
+    @Optional() private readonly referralsService?: ReferralsService,
   ) {}
 
   /**
@@ -536,6 +539,14 @@ export class PaymentsService {
         'Erro ao processar fidelidade após pagamento:',
         loyaltyErr,
       );
+    }
+
+    if (this.referralsService) {
+      try {
+        await this.referralsService.rewardReferralForOrder(order.id);
+      } catch (refErr) {
+        this.logger.error('Erro ao liberar prêmio de indicação após pagamento:', refErr);
+      }
     }
 
     return order as any;

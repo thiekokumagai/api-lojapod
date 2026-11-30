@@ -2,11 +2,13 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  Optional,
 } from '@nestjs/common';
 import { IOrdersRepository } from '../repositories/iorders.repository';
 import { Order, PaymentStatus } from '../entities/order.entity';
 import { EventsGateway } from '../../../events/events.gateway';
 import { LoyaltyService } from '../../../loyalty/domain/loyalty.service';
+import { ReferralsService } from '../../../referrals/domain/referrals.service';
 import { ISettingsRepository } from '../../../settings/domain/repositories/isettings.repository';
 import { pixTerminalPaymentType } from '../utils/pix-terminal';
 
@@ -17,6 +19,7 @@ export class RevertReceiveOrderUseCase {
     private readonly eventsGateway: EventsGateway,
     private readonly loyaltyService: LoyaltyService,
     private readonly settingsRepository: ISettingsRepository,
+    @Optional() private readonly referralsService?: ReferralsService,
   ) {}
 
   async execute(
@@ -59,6 +62,7 @@ export class RevertReceiveOrderUseCase {
     if (savedOrder.status !== 'COMPLETED') {
       try {
         await this.loyaltyService.revertOrderLoyalty(id);
+        await this.referralsService?.revertOrderReferral(id);
       } catch (loyaltyErr) {
         console.error('[RevertReceiveOrder] Erro ao estornar fidelidade ao desfazer recebimento:', loyaltyErr);
       }

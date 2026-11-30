@@ -23,6 +23,11 @@ import {
 } from '../utils/order-customization';
 import { PrismaService } from '../../../../../prisma/prisma.service';
 import { LoyaltyService } from '../../../loyalty/domain/loyalty.service';
+import {
+  ReferralsService,
+  ReservedReferralCredit,
+  ValidatedReferralCheckout,
+} from '../../../referrals/domain/referrals.service';
 import { PublicFreightService } from '../services/public-freight.service';
 import {
   TOTAL_TOLERANCE,
@@ -54,6 +59,7 @@ export class CreateOrderUseCase {
     private readonly loyaltyService: LoyaltyService,
     // Só o pedido da loja pública (`publicOrder`) usa; opcional para os fluxos do painel e para os testes que não precisam de frete
     @Optional() private readonly publicFreight?: PublicFreightService,
+    @Optional() private readonly referralsService?: ReferralsService,
   ) {}
 
   /**
@@ -679,6 +685,53 @@ export class CreateOrderUseCase {
             100,
         ) / 100;
 
+      const effectiveStoreId = order.storeId || storeId || '';
+      const rawReferralCode = String((data as any).referralCode || '').trim();
+      const wantsReferralCredit = Boolean((data as any).useReferralCredit);
+      let validatedReferral: ValidatedReferralCheckout | null = null;
+      let reservedReferralCredit: ReservedReferralCredit | null = null;
+      let referralDiscountValue = 0;
+      let referralCreditUsedValue = 0;
+
+      if (this.referralsService && effectiveStoreId) {
+        const baseItemsTotal = options.publicOrder ? publicItemsSum : itemsTotal;
+        if (rawReferralCode) {
+          validatedReferral =
+            await this.referralsService.validateFirstOrderReferral({
+              storeId: effectiveStoreId,
+              code: rawReferralCode,
+              customerPhone: order.customerPhone,
+              street: order.street,
+              number: order.number,
+              itemsTotal: baseItemsTotal,
+            });
+          referralDiscountValue = validatedReferral.discountAmount;
+          order.referralCodeUsed = validatedReferral.code;
+          order.referralDiscount = referralDiscountValue;
+        }
+
+        if (wantsReferralCredit && order.customerPhone) {
+          const maxUsableForCredit = Math.max(
+            0,
+            baseItemsTotal -
+              couponDiscountValue -
+              (Number(order.receiptDiscount) || 0) -
+              referralDiscountValue,
+          );
+          reservedReferralCredit =
+            await this.referralsService.reserveReferralCredit({
+              storeId: effectiveStoreId,
+              customerPhone: order.customerPhone,
+              maxUsableAmount: maxUsableForCredit,
+              requestedAmount: (data as any).referralCreditAmount,
+            });
+          if (reservedReferralCredit) {
+            referralCreditUsedValue = reservedReferralCredit.amountUsed;
+            order.referralCreditUsed = referralCreditUsedValue;
+          }
+        }
+      }
+
       if (options.publicOrder) {
         // O total gravado (e cobrado nos gateways) é o do servidor, nunca o enviado pelo navegador
         const loyaltyCap = await this.publicLoyaltyCap(
@@ -688,30 +741,87 @@ export class CreateOrderUseCase {
           publicItemsSum,
           Number(order.receiptDiscount) || 0,
         );
-        const verified = assertPublicOrderTotals({
-          itemsSum: publicItemsSum,
-          clientItemsTotal: publicItemsSum,
-          clientTotal: data.totalOrder,
-          freight: Number(order.freight) || 0,
-          installmentSurcharge: Number(order.installmentSurcharge) || 0,
-          receiptSurcharge: Number(order.receiptSurcharge) || 0,
-          paymentDiscount: Number(order.paymentDiscount) || 0,
-          receiptDiscount: Number(order.receiptDiscount) || 0,
-          couponDiscount: couponDiscountValue,
-          couponFreightDiscount: couponFreightDiscountValue,
-          paymentIsPix: orderPaymentMethod.includes('pix'),
-          pixDiscountPercent: pixDiscountPercent(storeSettings?.paymentRules),
-          loyaltyCap,
-        });
-        order.itemsTotal = verified.itemsTotal;
-        order.totalOrder = verified.totalOrder;
-        order.totalReceived = verified.totalOrder;
+        try {
+          const verified = assertPublicOrderTotals({
+            itemsSum: publicItemsSum,
+            clientItemsTotal: publicItemsSum,
+            clientTotal: data.totalOrder,
+            freight: Number(order.freight) || 0,
+            installmentSurcharge: Number(order.installmentSurcharge) || 0,
+            receiptSurcharge: Number(order.receiptSurcharge) || 0,
+            paymentDiscount: Number(order.paymentDiscount) || 0,
+            receiptDiscount: Number(order.receiptDiscount) || 0,
+            couponDiscount: couponDiscountValue,
+            couponFreightDiscount: couponFreightDiscountValue,
+            paymentIsPix: orderPaymentMethod.includes('pix'),
+            pixDiscountPercent: pixDiscountPercent(storeSettings?.paymentRules),
+            loyaltyCap,
+            referralDiscount: referralDiscountValue,
+            referralCreditUsed: referralCreditUsedValue,
+          });
+          order.itemsTotal = verified.itemsTotal;
+          order.totalOrder = verified.totalOrder;
+          order.totalReceived = verified.totalOrder;
+        } catch (totalsErr) {
+          if (this.referralsService && reservedReferralCredit && effectiveStoreId) {
+            await this.referralsService.compensateReservedCredit(
+              effectiveStoreId,
+              reservedReferralCredit,
+            );
+          }
+          throw totalsErr;
+        }
       } else {
+        const adjustedTotal =
+          Math.round(
+            Math.max(0, calculatedTotal - referralDiscountValue - referralCreditUsedValue) *
+              100,
+          ) / 100;
         order.totalOrder =
-          data.totalOrder !== undefined ? data.totalOrder : calculatedTotal;
+          data.totalOrder !== undefined ? data.totalOrder : adjustedTotal;
       }
-      const savedOrder =
-        await this.ordersRepository.saveWithStockDecrement(order);
+
+      let savedOrder: Order;
+      try {
+        savedOrder =
+          await this.ordersRepository.saveWithStockDecrement(order);
+      } catch (saveErr) {
+        if (this.referralsService && reservedReferralCredit && effectiveStoreId) {
+          await this.referralsService.compensateReservedCredit(
+            effectiveStoreId,
+            reservedReferralCredit,
+          );
+        }
+        throw saveErr;
+      }
+
+      if (this.referralsService) {
+        if (reservedReferralCredit) {
+          try {
+            await this.referralsService.attachCreditTransactionToOrder(
+              reservedReferralCredit.transactionId,
+              savedOrder.id,
+            );
+          } catch (err) {
+            console.error('[Referrals] Erro ao vincular transação de crédito ao pedido:', err);
+          }
+        }
+        if (validatedReferral && effectiveStoreId) {
+          try {
+            await this.referralsService.recordPendingReferral({
+              storeId: effectiveStoreId,
+              referralCodeId: validatedReferral.referralCodeId,
+              referrerPhone: validatedReferral.referrerPhone,
+              referredPhone: savedOrder.customerPhone,
+              orderId: savedOrder.id,
+              referredDiscountApplied: validatedReferral.discountAmount,
+              referrerRewardAmount: validatedReferral.referrerRewardAmount,
+            });
+          } catch (err) {
+            console.error('[Referrals] Erro ao registrar indicação pendente:', err);
+          }
+        }
+      }
 
       if (couponId) {
         const coupon = await this.couponsRepository.findById(couponId);
@@ -1091,6 +1201,15 @@ export class CreateOrderUseCase {
               err,
             );
           });
+      }
+
+      if (
+        this.referralsService &&
+        (savedOrder.status === 'COMPLETED' || savedOrder.paymentStatus === 'PAID')
+      ) {
+        this.referralsService.rewardReferralForOrder(savedOrder.id).catch((err) => {
+          console.error('[Referrals] Erro ao liberar prêmio no pedido criado:', err);
+        });
       }
 
       if (savedOrder.status === 'COMPLETED') {

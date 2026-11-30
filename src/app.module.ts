@@ -29,6 +29,7 @@ import { BillingModule } from './modules/billing/billing.module';
 import { ImportsModule } from './modules/imports/imports.module';
 import { StockNotificationsModule } from './modules/stock-notifications/stock-notifications.module';
 import { LoyaltyModule } from './modules/loyalty/loyalty.module';
+import { ReferralsModule } from './modules/referrals/referrals.module';
 import { CombosModule } from './modules/combos/combos.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { OrderBumpsModule } from './modules/order-bumps/order-bumps.module';
@@ -74,6 +75,7 @@ import { ReportsModule } from './modules/reports/reports.module';
     ImportsModule,
     StockNotificationsModule,
     LoyaltyModule,
+    ReferralsModule,
     OrderBumpsModule,
     CompositionsModule,
     UberModule,

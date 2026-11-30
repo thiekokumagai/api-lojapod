@@ -3,12 +3,14 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
+  Optional,
 } from '@nestjs/common';
 import { IOrdersRepository } from '../repositories/iorders.repository';
 import { Order, OrderStatus, PaymentStatus } from '../entities/order.entity';
 import { ISettingsRepository } from '../../../settings/domain/repositories/isettings.repository';
 import { EventsGateway } from '../../../events/events.gateway';
 import { LoyaltyService } from '../../../loyalty/domain/loyalty.service';
+import { ReferralsService } from '../../../referrals/domain/referrals.service';
 import { ALLOWED_PAYMENT_METHODS } from '../../infrastructure/dtos/receive-order.dto';
 
 @Injectable()
@@ -18,6 +20,7 @@ export class ReceiveOrderUseCase {
     private readonly settingsRepository: ISettingsRepository,
     private readonly eventsGateway: EventsGateway,
     private readonly loyaltyService: LoyaltyService,
+    @Optional() private readonly referralsService?: ReferralsService,
   ) {}
 
   async execute(
@@ -221,6 +224,9 @@ export class ReceiveOrderUseCase {
       totalOrder: savedOrder.totalOrder,
     }).catch((err) => {
       console.error('[Loyalty] Erro ao processar fidelidade no recebimento:', err);
+    });
+    this.referralsService?.rewardReferralForOrder(savedOrder.id).catch((err) => {
+      console.error('[Referrals] Erro ao liberar prêmio no recebimento:', err);
     });
 
     return savedOrder;
