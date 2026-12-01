@@ -2,7 +2,10 @@ import type { PrismaService } from '../../../../../prisma/prisma.service';
 import { getTimezoneFromCepOrState } from '../../../../common/utils/date.utils';
 
 /** Data (AAAA-MM-DD) de `now` no fuso informado. */
-export function getLocalDateString(timeZone: string, now: Date = new Date()): string {
+export function getLocalDateString(
+  timeZone: string,
+  now: Date = new Date(),
+): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone,
     year: 'numeric',
@@ -16,7 +19,10 @@ export async function getStoreTimeZone(prisma: PrismaService): Promise<string> {
   const settings = await prisma.storeSettings.findFirst({
     select: { cep: true, deliveryOriginCep: true, state: true },
   });
-  return getTimezoneFromCepOrState(settings?.deliveryOriginCep || settings?.cep, settings?.state);
+  return getTimezoneFromCepOrState(
+    settings?.deliveryOriginCep || settings?.cep,
+    settings?.state,
+  );
 }
 
 /**
