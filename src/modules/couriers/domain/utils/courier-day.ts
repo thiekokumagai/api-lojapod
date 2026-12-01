@@ -79,7 +79,7 @@ export function toCourierDayOrder(o: any): CourierDayOrder {
 /** Rotas (lançamentos FEE) enviadas no dia, com os pedidos e o motoboy. Filtro de loja automático. */
 export function findCourierRoutesOfDay(prisma: any, range: { gte: Date; lte: Date }, courierId?: string) {
   return prisma.courierTransaction.findMany({
-    where: { type: 'FEE', date: range, ...(courierId ? { courierId } : {}) },
+    where: { type: 'FEE', date: range, courierId: courierId ? courierId : { not: null } },
     include: {
       courier: { select: { id: true, name: true } },
       orders: { select: COURIER_ORDER_SELECT, orderBy: { orderNumber: 'asc' } },
@@ -126,13 +126,14 @@ export async function findReturnedOrders(
  * saiu de novo numa rota do mesmo motoboy aparece só na rota nova (não fica como "voltou").
  */
 export function groupCourierDay(
-  routes: Array<{ id?: string; amount: unknown; courier: { id: string; name: string }; orders: any[] }>,
+  routes: Array<{ id?: string; amount: unknown; routeMetadata?: unknown; courier: { id: string; name: string } | null; orders: any[] }>,
   returned: Array<{ courierTransactionId: string; order: any }> = [],
 ): CourierDay[] {
   const byCourier = new Map<string, CourierDay>();
   const courierByRoute = new Map<string, string>();
 
   for (const route of routes) {
+    if (!route.courier) continue;
     const current =
       byCourier.get(route.courier.id) ??
       ({ courierId: route.courier.id, courierName: route.courier.name, routeCount: 0, feeTotal: 0, orders: [], returnedOrders: [] } as CourierDay);

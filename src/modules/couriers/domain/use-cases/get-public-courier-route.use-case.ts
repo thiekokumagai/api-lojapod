@@ -1,11 +1,24 @@
 import { Injectable, NotFoundException, GoneException } from '@nestjs/common';
 import { PrismaService } from '../../../../../prisma/prisma.service';
+import {
+  firstName,
+  getRouteExpiresAt,
+  getRouteStatus,
+  isRouteExpired,
+  isRouteCourier,
+  type CourierIdentityInput,
+  readRouteMetadata,
+} from '../utils/public-route';
 
 @Injectable()
 export class GetPublicCourierRouteUseCase {
   constructor(private prisma: PrismaService) {}
 
-  async execute(token: string) {
+  /**
+   * Sem nome e telefone do motoboy da rota devolve só uma prévia: bairros, quantidade de paradas e taxa.
+   * O link vai para o grupo de WhatsApp; nome, telefone e endereço dos clientes só para quem entrou na rota.
+   */
+  async execute(token: string, identity?: CourierIdentityInput | null) {
     if (!token || typeof token !== 'string') {
       throw new NotFoundException('Rota não encontrada');
     }
@@ -18,6 +31,7 @@ export class GetPublicCourierRouteUseCase {
             id: true,
             name: true,
             phone: true,
+            isActive: true,
           },
         },
         store: {
@@ -69,13 +83,17 @@ export class GetPublicCourierRouteUseCase {
       throw new NotFoundException('Rota não encontrada');
     }
 
-    const metadata = (transaction.routeMetadata as any) || {};
+    const metadata = readRouteMetadata(transaction.routeMetadata);
 
     // Validar expiração (48h a partir de createdAt ou expiresAt)
-    const expiresAt = metadata.expiresAt ? new Date(metadata.expiresAt) : new Date(transaction.createdAt.getTime() + 48 * 60 * 60 * 1000);
-    if (Date.now() > expiresAt.getTime()) {
+    const expiresAt = getRouteExpiresAt(metadata, transaction.createdAt);
+    if (isRouteExpired(metadata, transaction.createdAt)) {
       throw new GoneException('Esta rota expirou após 48 horas');
     }
+
+    const status = getRouteStatus(transaction.courierId);
+    const hasAccess = status === 'ASSIGNED' && isRouteCourier(transaction.courier, identity);
+    const deliveries = hasAccess ? metadata.deliveries || {} : {};
 
     // Ordenar paradas conforme a ordem salva em routeMetadata.orderIds
     const savedOrderIds: string[] = Array.isArray(metadata.orderIds) ? metadata.orderIds : [];
@@ -108,7 +126,7 @@ export class GetPublicCourierRouteUseCase {
       ? `${storeSettings.street}, ${storeSettings.number || ''} - ${storeSettings.neighborhood || ''}, ${storeSettings.city || ''} - ${storeSettings.state || ''}`
       : '';
 
-    return {
+    const base = {
       id: transaction.id,
       token: transaction.publicToken,
       amount: Number(transaction.amount),
@@ -117,6 +135,37 @@ export class GetPublicCourierRouteUseCase {
       expiresAt: expiresAt.toISOString(),
       startedAt: metadata.startedAt || null,
       returnToStore: !!metadata.returnToStore,
+      status,
+      access: hasAccess ? ('FULL' as const) : ('PREVIEW' as const),
+      acceptedAt: metadata.acceptedAt || null,
+    };
+
+    if (!hasAccess) {
+      return {
+        ...base,
+        store: {
+          id: transaction.store?.id || null,
+          name: storeSettings?.storeName || transaction.store?.title || 'Loja',
+          phone: null,
+          address: '',
+          timezone: 'America/Sao_Paulo',
+          stopsCoordinates: {},
+        },
+        // Só o primeiro nome: quem está no grupo vê que a rota já tem dono.
+        courier: transaction.courier ? { id: null, name: firstName(transaction.courier.name), phone: null } : null,
+        deliveries: {},
+        orders: orderedOrders.map((o) => ({
+          id: o.id,
+          orderNumber: o.orderNumber,
+          status: o.status,
+          neighborhood: o.neighborhood,
+          city: o.city,
+        })),
+      };
+    }
+
+    return {
+      ...base,
       store: {
         id: transaction.store?.id || null,
         name: storeSettings?.storeName || transaction.store?.title || 'Loja',
@@ -130,6 +179,7 @@ export class GetPublicCourierRouteUseCase {
         name: transaction.courier?.name || 'Motoboy',
         phone: transaction.courier?.phone || null,
       },
+      deliveries,
       orders: orderedOrders.map((o) => ({
         id: o.id,
         orderNumber: o.orderNumber,

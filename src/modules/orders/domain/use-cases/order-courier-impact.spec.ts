@@ -100,12 +100,87 @@ function buildStatus(prismaOrders: any[], repoOverrides: any = {}, current: any 
       markRedemptionDeliveredByOrderId: jest.fn().mockResolvedValue(undefined),
     } as any,
     {} as any,
+    undefined, // referralsService (opcional)
     prisma,
   );
   return { uc, repo, prisma };
 }
 
+// Rota aberta (sem motoboy, compartilhada no grupo): pedido cancelado sai dela.
+const orderInOpenRoute = (activeLeft: number) => {
+  const tx = {
+    courierTransaction: {
+      findUnique: jest.fn().mockResolvedValue({
+        id: 'tx1',
+        type: 'FEE',
+        courierId: null,
+        storeId: 's1',
+        routeMetadata: { status: 'OPEN', orderIds: ['o1'] },
+      }),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
+    order: {
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      count: jest.fn().mockResolvedValue(activeLeft),
+    },
+  };
+  return {
+    tx,
+    record: {
+      orderNumber: 7684,
+      status: 'PENDING',
+      courierTransaction: { id: 'tx1', type: 'FEE', amount: '15', courier: null, orders: [{ status: 'PENDING' }] },
+    },
+    $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
+  };
+};
+
+describe('CancelOrderUseCase: rota aberta (sem motoboy)', () => {
+  it('pedido sai da rota, a rota vazia é apagada, sem modal de taxa e o mapa é avisado', async () => {
+    const open = orderInOpenRoute(0);
+    const { uc, prisma, ev, cancelled } = buildCancel(open.record);
+    prisma.$transaction = open.$transaction;
+    cancelled.courierTransactionId = 'tx1';
+
+    const order = await uc.execute('o1');
+
+    expect(order.courierImpact).toBeNull();
+    expect(order.courierTransactionId).toBeNull();
+    expect(open.tx.courierTransaction.deleteMany).toHaveBeenCalledWith({ where: { id: 'tx1', courierId: null } });
+    expect(ev.notifyOrderUpdated).toHaveBeenCalledWith({ id: 'route_deleted', storeId: 's1' });
+  });
+
+  it('erro ao mexer na rota não desfaz o cancelamento', async () => {
+    const open = orderInOpenRoute(0);
+    const { uc, prisma, repo } = buildCancel(open.record);
+    prisma.$transaction = jest.fn().mockRejectedValue(new Error('banco fora'));
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const order = await uc.execute('o1');
+
+    expect(repo.cancelAndRestoreStock).toHaveBeenCalled();
+    expect(order.status).toBe('CANCELLED');
+    spy.mockRestore();
+  });
+});
+
 describe('UpdateOrderStatusUseCase: impacto na taxa do motoboy', () => {
+  it('cancelar pelo seletor numa rota aberta: pedido sai da rota (que continua com outros pedidos), sem impacto', async () => {
+    const open = orderInOpenRoute(2);
+    const { uc, prisma } = buildStatus([open.record]);
+    prisma.$transaction = open.$transaction;
+
+    const order = await uc.execute('o1', { status: 'CANCELLED' } as never);
+
+    expect(order.courierImpact).toBeNull();
+    expect(open.tx.order.updateMany).toHaveBeenCalledWith({
+      where: { id: 'o1', courierTransactionId: 'tx1' },
+      data: { courierTransactionId: null },
+    });
+    expect(open.tx.courierTransaction.deleteMany).not.toHaveBeenCalled();
+  });
+
   it('cancelar pelo seletor de status devolve a taxa sugerida', async () => {
     const { uc } = buildStatus([orderWithRoute('CONFIRMED', ['CONFIRMED', 'CONFIRMED', 'CONFIRMED'])]);
     const order = await uc.execute('o1', { status: 'CANCELLED' } as never);

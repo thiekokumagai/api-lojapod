@@ -10,7 +10,7 @@ export interface OrderReturnedFromRouteLog {
   orderId: string;
   orderNumber: number;
   courierTransactionId: string;
-  courierId: string;
+  courierId: string | null;
   previousStatus: string;
 }
 

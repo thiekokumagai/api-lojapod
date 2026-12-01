@@ -51,8 +51,11 @@ export class CouriersController {
   }
 
   @Post('fee')
-  async registerFee(@Body() data: { courierId: string; amount: number; description: string; orderIds?: string[] }) {
-    return this.registerCourierFeeUseCase.execute(data);
+  async registerFee(
+    @Body() data: { courierId?: string | null; amount: number; description: string; orderIds?: string[]; returnToStore?: boolean; routeMetadata?: any },
+    @Req() req: Request & { user?: { storeId?: string } },
+  ) {
+    return this.registerCourierFeeUseCase.execute({ ...data, storeId: req.user?.storeId ?? null });
   }
 
   @Post('pay')

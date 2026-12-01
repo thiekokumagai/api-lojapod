@@ -1,12 +1,13 @@
-import { Injectable, NotFoundException, GoneException } from '@nestjs/common';
+import { Injectable, NotFoundException, GoneException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../../../../../prisma/prisma.service';
 import { EventsGateway } from '../../../events/events.gateway';
+import { isRouteCourier, isRouteExpired, readRouteMetadata, type CourierIdentityInput } from '../utils/public-route';
 
 @Injectable()
 export class StartPublicCourierRouteUseCase {
   constructor(private prisma: PrismaService, private eventsGateway: EventsGateway) {}
 
-  async execute(token: string) {
+  async execute(token: string, identity?: CourierIdentityInput | null) {
     if (!token || typeof token !== 'string') {
       throw new NotFoundException('Rota não encontrada');
     }
@@ -14,6 +15,14 @@ export class StartPublicCourierRouteUseCase {
     const transaction = await this.prisma.courierTransaction.findFirst({
       where: { publicToken: token },
       include: {
+        courier: {
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            isActive: true,
+          },
+        },
         orders: {
           select: {
             id: true,
@@ -28,12 +37,16 @@ export class StartPublicCourierRouteUseCase {
       throw new NotFoundException('Rota não encontrada');
     }
 
-    const metadata = (transaction.routeMetadata as any) || {};
+    const metadata = readRouteMetadata(transaction.routeMetadata);
 
     // Validar expiração (48h)
-    const expiresAt = metadata.expiresAt ? new Date(metadata.expiresAt) : new Date(transaction.createdAt.getTime() + 48 * 60 * 60 * 1000);
-    if (Date.now() > expiresAt.getTime()) {
+    if (isRouteExpired(metadata, transaction.createdAt)) {
       throw new GoneException('Esta rota expirou após 48 horas');
+    }
+
+    // Só quem entrou na rota (nome + telefone) pode iniciar: o link pode estar no grupo.
+    if (!transaction.courierId || !isRouteCourier(transaction.courier, identity)) {
+      throw new ForbiddenException('Entre na rota com seu nome e telefone para iniciar.');
     }
 
     const nowIso = new Date().toISOString();
@@ -65,7 +78,7 @@ export class StartPublicCourierRouteUseCase {
       await this.prisma.courierTransaction.update({
         where: { id: transaction.id },
         data: {
-          routeMetadata: updatedMetadata,
+          routeMetadata: updatedMetadata as any,
         },
       });
     }

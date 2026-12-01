@@ -11,6 +11,7 @@ import { EventsGateway } from '../../../events/events.gateway';
 import { LoyaltyService } from '../../../loyalty/domain/loyalty.service';
 import { ReferralsService } from '../../../referrals/domain/referrals.service';
 import { buildCancelImpact, loadOrderRoute, OrderRouteInfo } from '../../../couriers/domain/utils/courier-fee';
+import { releaseFromOpenRoute } from '../utils/release-from-open-route';
 
 @Injectable()
 export class CancelOrderUseCase {
@@ -51,6 +52,8 @@ export class CancelOrderUseCase {
 
     try {
       const canceledOrder = await this.ordersRepository.cancelAndRestoreStock(id);
+      // Rota aberta (sem motoboy): o pedido sai dela antes do aviso por socket, e não há taxa de motoboy a ajustar.
+      const releasedFromOpenRoute = await releaseFromOpenRoute(this.prisma, this.eventsGateway, canceledOrder, route);
 
       // Reverte resgates ou pontuações de fidelidade vinculadas ao pedido cancelado
       try {
@@ -86,7 +89,7 @@ export class CancelOrderUseCase {
         console.error('[CancelOrder] Erro ao restaurar estado de alerta:', err);
       }
       // Depois do aviso por socket de propósito: o impacto vai só na resposta para o admin que cancelou.
-      canceledOrder.courierImpact = buildCancelImpact(route);
+      canceledOrder.courierImpact = releasedFromOpenRoute ? null : buildCancelImpact(route);
       return canceledOrder;
     } catch (error: any) {
       throw new BadRequestException(error.message);

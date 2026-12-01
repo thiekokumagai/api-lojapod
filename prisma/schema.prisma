@@ -678,7 +678,7 @@ model Courier {
 
 model CourierTransaction {
   id            String                 @id @default(uuid())
-  courierId     String
+  courierId     String?
   type          CourierTransactionType
   amount        Decimal                @db.Decimal(10, 2)
   description   String
@@ -687,7 +687,7 @@ model CourierTransaction {
   date          DateTime               @default(now())
   createdAt     DateTime               @default(now())
   storeId       String?
-  courier       Courier                @relation(fields: [courierId], references: [id], onDelete: Cascade)
+  courier       Courier?               @relation(fields: [courierId], references: [id], onDelete: Cascade)
   store         Store?                 @relation(fields: [storeId], references: [id], onDelete: Cascade)
   orders        Order[]
 

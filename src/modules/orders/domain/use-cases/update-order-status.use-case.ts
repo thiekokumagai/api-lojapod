@@ -12,6 +12,7 @@ import {
   OrderRouteInfo,
 } from '../../../couriers/domain/utils/courier-fee';
 import { IOrdersRepository } from '../repositories/iorders.repository';
+import { releaseFromOpenRoute } from '../utils/release-from-open-route';
 import { Order, OrderStatus, PaymentStatus } from '../entities/order.entity';
 import { ISettingsRepository } from '../../../settings/domain/repositories/isettings.repository';
 import { EventsGateway } from '../../../events/events.gateway';
@@ -75,7 +76,9 @@ export class UpdateOrderStatusUseCase {
     try {
       const wasCancelled = routeBefore?.orderStatus === OrderStatus.CANCELLED;
       if (payload.status === OrderStatus.CANCELLED && !wasCancelled) {
-        result.courierImpact = buildCancelImpact(routeBefore);
+        // Rota aberta (sem motoboy): o pedido sai dela e não há taxa de motoboy a ajustar.
+        const released = await releaseFromOpenRoute(this.prisma, this.eventsGateway, result, routeBefore);
+        result.courierImpact = released ? null : buildCancelImpact(routeBefore);
       } else if (wasCancelled && payload.status !== OrderStatus.CANCELLED && routeBefore?.tx) {
         result.courierImpact = buildReactivationImpact(await loadOrderRoute(this.prisma, id));
       }

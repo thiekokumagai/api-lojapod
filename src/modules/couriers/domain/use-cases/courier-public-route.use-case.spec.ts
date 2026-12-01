@@ -1,7 +1,9 @@
 import { RegisterCourierFeeUseCase } from './register-courier-fee.use-case';
 import { GetPublicCourierRouteUseCase } from './get-public-courier-route.use-case';
 import { StartPublicCourierRouteUseCase } from './start-public-courier-route.use-case';
-import { NotFoundException, GoneException } from '@nestjs/common';
+import { NotFoundException, GoneException, ForbiddenException } from '@nestjs/common';
+const JOAO = { name: 'João', phone: '11999999999' };
+const THIEKO = { name: 'Thieko', phone: '11999999999' };
 
 describe('Courier Public Route UseCases', () => {
   let prisma: any;
@@ -56,7 +58,7 @@ describe('Courier Public Route UseCases', () => {
       expect((result.routeMetadata as any).returnToStore).toBe(true);
       expect((result.routeMetadata as any).expiresAt).toBeDefined();
       expect(prisma.order.updateMany).toHaveBeenCalledWith({
-        where: { id: { in: ['o-1', 'o-2'] } },
+        where: { id: { in: ['o-1', 'o-2'] }, storeId: 'store-1' },
         data: { courierTransactionId: 'tx-1' },
       });
       expect(eventsGateway.notifyOrderUpdated).toHaveBeenCalledWith({
@@ -92,7 +94,8 @@ describe('Courier Public Route UseCases', () => {
         description: 'Rota 2 paradas',
         createdAt: now,
         storeId: 'store-1',
-        courier: { id: 'c-1', name: 'João', phone: '11999999999' },
+        courierId: 'c-1',
+        courier: { id: 'c-1', name: 'João', phone: '11999999999', isActive: true },
         store: { id: 'store-1', name: 'Loja Teste' },
         routeMetadata: {
           orderIds: ['order-b', 'order-a'],
@@ -104,7 +107,8 @@ describe('Courier Public Route UseCases', () => {
         ],
       });
 
-      const res = await getPublicUseCase.execute('valid-token');
+      const res: any = await getPublicUseCase.execute('valid-token', JOAO);
+      expect(res.access).toBe('FULL');
       expect(res.orders).toHaveLength(2);
       expect(res.orders[0].id).toBe('order-b');
       expect(res.orders[1].id).toBe('order-a');
@@ -120,7 +124,8 @@ describe('Courier Public Route UseCases', () => {
         description: 'Rota parcelada',
         createdAt: now,
         storeId: 'store-1',
-        courier: { id: 'c-1', name: 'Thieko', phone: '11999999999' },
+        courierId: 'c-1',
+        courier: { id: 'c-1', name: 'Thieko', phone: '11999999999', isActive: true },
         store: { id: 'store-1', title: 'Demo' },
         routeMetadata: {
           orderIds: ['order-1', 'order-2'],
@@ -150,7 +155,7 @@ describe('Courier Public Route UseCases', () => {
         ],
       });
 
-      const res = await getPublicUseCase.execute('valid-token');
+      const res: any = await getPublicUseCase.execute('valid-token', THIEKO);
       expect(prisma.courierTransaction.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({
           include: expect.objectContaining({
@@ -175,6 +180,8 @@ describe('Courier Public Route UseCases', () => {
         publicToken: 'valid-token',
         createdAt: now,
         storeId: 'store-1',
+        courierId: 'c-1',
+        courier: { id: 'c-1', name: 'João', phone: '11999999999', isActive: true },
         routeMetadata: { orderIds: ['o-1', 'o-2'] },
         orders: [
           { id: 'o-1', status: 'PENDING', storeId: 'store-1' },
@@ -185,7 +192,7 @@ describe('Courier Public Route UseCases', () => {
       prisma.order.updateMany.mockResolvedValue({ count: 2 });
       prisma.courierTransaction.update.mockResolvedValue({});
 
-      const result = await startPublicUseCase.execute('valid-token');
+      const result = await startPublicUseCase.execute('valid-token', JOAO);
       expect(result.success).toBe(true);
       expect(result.dispatchedOrdersCount).toBe(2);
       expect(prisma.order.updateMany).toHaveBeenCalledWith({
@@ -207,17 +214,124 @@ describe('Courier Public Route UseCases', () => {
         publicToken: 'valid-token',
         createdAt: now,
         storeId: 'store-1',
+        courierId: 'c-1',
+        courier: { id: 'c-1', name: 'João', phone: '11999999999', isActive: true },
         routeMetadata: { orderIds: ['o-1'], startedAt: existingStartedAt },
         orders: [
           { id: 'o-1', status: 'DISPATCHED', storeId: 'store-1' },
         ],
       });
 
-      const result = await startPublicUseCase.execute('valid-token');
+      const result = await startPublicUseCase.execute('valid-token', JOAO);
       expect(result.success).toBe(true);
       expect(result.alreadyStarted).toBe(true);
       expect(result.startedAt).toBe(existingStartedAt);
       expect(prisma.courierTransaction.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Rota compartilhada no grupo', () => {
+    it('cria a rota sem motoboy como OPEN, com a loja de quem criou', async () => {
+      prisma.courierTransaction.create.mockImplementation((args: any) => Promise.resolve({ id: 'tx-9', ...args.data }));
+      prisma.order.updateMany.mockResolvedValue({ count: 1 });
+
+      const result = await registerUseCase.execute({
+        amount: 20,
+        description: 'Rota do grupo',
+        orderIds: ['o-1'],
+        storeId: 'store-1',
+      });
+
+      expect(prisma.courier.findUnique).not.toHaveBeenCalled();
+      expect(result.courierId).toBeNull();
+      expect(result.storeId).toBe('store-1');
+      expect((result.routeMetadata as any).status).toBe('OPEN');
+      expect(prisma.order.updateMany).toHaveBeenCalledWith({
+        where: { id: { in: ['o-1'] }, storeId: 'store-1' },
+        data: { courierTransactionId: 'tx-9' },
+      });
+    });
+
+    const openRoute = () => ({
+      id: 'tx-1',
+      publicToken: 'valid-token',
+      amount: 20,
+      description: 'Rota do grupo',
+      createdAt: new Date(),
+      storeId: 'store-1',
+      courierId: null,
+      courier: null,
+      store: { id: 'store-1', title: 'Demo', storeSettings: { storeName: 'Demo', phone: '6633334444', street: 'Rua A' } },
+      routeMetadata: { orderIds: ['o-1'], status: 'OPEN', stopsCoordinates: { 'o-1': { lat: 1, lng: 2 } } },
+      orders: [
+        {
+          id: 'o-1',
+          orderNumber: 10,
+          status: 'CONFIRMED',
+          customerName: 'Maria',
+          customerPhone: '66999990000',
+          street: 'Rua B',
+          number: '12',
+          neighborhood: 'Centro',
+          city: 'Sinop',
+          totalOrder: 50,
+          storeId: 'store-1',
+        },
+      ],
+    });
+
+    it('rota aberta mostra só bairro, cidade e taxa: nada de nome, telefone, endereço ou coordenadas', async () => {
+      prisma.courierTransaction.findFirst.mockResolvedValue(openRoute());
+      const res: any = await getPublicUseCase.execute('valid-token');
+
+      expect(res.status).toBe('OPEN');
+      expect(res.access).toBe('PREVIEW');
+      expect(res.amount).toBe(20);
+      expect(res.courier).toBeNull();
+      expect(res.orders).toEqual([{ id: 'o-1', orderNumber: 10, status: 'CONFIRMED', neighborhood: 'Centro', city: 'Sinop' }]);
+      expect(res.store.stopsCoordinates).toEqual({});
+      expect(res.store.phone).toBeNull();
+      expect(JSON.stringify(res)).not.toMatch(/Maria|66999990000|Rua B/);
+    });
+
+    it('rota de outro motoboy, com outros dados, também fica só na prévia', async () => {
+      prisma.courierTransaction.findFirst.mockResolvedValue({
+        ...openRoute(),
+        courierId: 'c-1',
+        courier: { id: 'c-1', name: 'João Silva', phone: '66988887777', isActive: true },
+        routeMetadata: { orderIds: ['o-1'], status: 'ASSIGNED', },
+      });
+      const res: any = await getPublicUseCase.execute('valid-token', { name: 'Pedro', phone: '66911112222' });
+      expect(res.access).toBe('PREVIEW');
+      expect(res.courier).toEqual({ id: null, name: 'João', phone: null });
+      expect(JSON.stringify(res)).not.toMatch(/Maria|66988887777/);
+    });
+
+    it('iniciar sem os dados do motoboy da rota é recusado e não mexe nos pedidos', async () => {
+      prisma.courierTransaction.findFirst.mockResolvedValue({
+        id: 'tx-1',
+        createdAt: new Date(),
+        storeId: 'store-1',
+        courierId: 'c-1',
+        courier: { id: 'c-1', name: 'João', phone: '11999999999', isActive: true },
+        routeMetadata: {},
+        orders: [{ id: 'o-1', status: 'CONFIRMED', storeId: 'store-1' }],
+      });
+      await expect(startPublicUseCase.execute('valid-token')).rejects.toThrow(ForbiddenException);
+      await expect(startPublicUseCase.execute('valid-token', { name: 'Outro', phone: '66911112222' })).rejects.toThrow(ForbiddenException);
+      expect(prisma.order.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('rota aberta não pode ser iniciada', async () => {
+      prisma.courierTransaction.findFirst.mockResolvedValue({
+        id: 'tx-1',
+        createdAt: new Date(),
+        storeId: 'store-1',
+        courierId: null,
+        routeMetadata: {},
+        orders: [],
+      });
+      await expect(startPublicUseCase.execute('valid-token', JOAO)).rejects.toThrow(ForbiddenException);
     });
   });
 });

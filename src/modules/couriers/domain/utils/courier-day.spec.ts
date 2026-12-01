@@ -92,3 +92,26 @@ describe('courier-day', () => {
     expect(await findReturnedOrders(prisma, [], since)).toEqual([]);
   });
 });
+
+describe('groupCourierDay com rota compartilhada', () => {
+  it('ignora rotas abertas (sem motoboy) no acerto do dia', () => {
+    const days = groupCourierDay([
+      {
+        id: 'tx-open',
+        amount: 20,
+        courier: null,
+        orders: [{ id: 'o-open', orderNumber: 1, customerName: 'A', status: 'CONFIRMED', paymentStatus: 'PENDING', totalOrder: 50 }],
+      },
+      {
+        id: 'tx-1',
+        amount: 25,
+        courier: { id: 'c-1', name: 'Carlos' },
+        routeMetadata: { deliveries: { 'o-1': { deliveredAt: '2026-12-01T12:00:00Z', paymentMethod: 'credit' } } },
+        orders: [{ id: 'o-1', orderNumber: 2, customerName: 'B', paymentMethod: 'cash', status: 'COMPLETED', paymentStatus: 'PENDING', totalOrder: 80 }],
+      },
+    ]);
+
+    expect(days).toHaveLength(1);
+    expect(days[0].courierId).toBe('c-1');
+  });
+});

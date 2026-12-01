@@ -49,6 +49,6 @@ import { GoogleRoutesClient } from './infrastructure/google-routes.client';
       useClass: PrismaOrdersRepository,
     },
   ],
-  exports: [IOrdersRepository],
+  exports: [IOrdersRepository, UpdateOrderStatusUseCase],
 })
 export class OrdersModule {}
