@@ -1,5 +1,6 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../../../../prisma/prisma.service';
+import { findActiveCashRegister } from '../../../cash-registers/domain/utils/active-cash-register';
 
 @Injectable()
 export class PayCourierUseCase {
@@ -10,14 +11,8 @@ export class PayCourierUseCase {
       throw new BadRequestException('CourierId and amount are required');
     }
     
-    // Buscar o caixa atual aberto
-    const activeRegister = await this.prisma.cashRegister.findFirst({
-      where: {
-        endDate: { gte: new Date() },
-        startDate: { lte: new Date() }
-      },
-      orderBy: { createdAt: 'desc' }
-    });
+    // Caixa que cobre o dia de hoje no fuso da loja
+    const activeRegister = await findActiveCashRegister(this.prisma);
 
     if (!activeRegister) {
       throw new BadRequestException('Nenhum caixa aberto para o dia de hoje. Abra um caixa para poder registrar o pagamento.');

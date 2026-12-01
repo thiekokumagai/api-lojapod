@@ -3,6 +3,7 @@ import { PrismaService } from '../../../../../prisma/prisma.service';
 import { FixedCost } from '../../domain/entities/fixed-cost.entity';
 import { CashTransaction } from '../../domain/entities/cash-transaction.entity';
 import { IFixedCostsRepository } from '../../domain/repositories/ifixed-costs.repository';
+import { findActiveCashRegister } from '../../../cash-registers/domain/utils/active-cash-register';
 
 @Injectable()
 export class PrismaFixedCostsRepository implements IFixedCostsRepository {
@@ -185,22 +186,7 @@ export class PrismaFixedCostsRepository implements IFixedCostsRepository {
   }
 
   async findActiveCashRegister(): Promise<{ id: string } | null> {
-    const todayStr = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Campo_Grande',
-    }).format(new Date());
-
-    const registers = await this.prisma.cashRegister.findMany({
-      orderBy: { createdAt: 'desc' },
-      select: { id: true, startDate: true, endDate: true },
-    });
-
-    const active = registers.find((r) => {
-      const startStr = r.startDate.toISOString().split('T')[0];
-      const endStr = r.endDate.toISOString().split('T')[0];
-      return todayStr >= startStr && todayStr <= endStr;
-    });
-
-    return active ? { id: active.id } : null;
+    return findActiveCashRegister(this.prisma);
   }
 
   async hasTransactionInRegister(
