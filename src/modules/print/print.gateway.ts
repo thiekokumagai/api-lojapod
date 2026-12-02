@@ -7,11 +7,23 @@ import {
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets';
-import { Logger } from '@nestjs/common';
+import { Logger, Optional } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { printRoom } from '../events/socket-rooms';
 import { findStoreByAgentToken, readAgentToken } from './print-token';
+import {
+  LoyaltyService,
+  type LoyaltyStatusOrderRef,
+} from '../loyalty/domain/loyalty.service';
+
+/** Campos do pedido que o cálculo de fidelidade lê; o resto vai para a impressora como veio. */
+type PrintOrder = LoyaltyStatusOrderRef & {
+  customerPhone?: string | null;
+  storeId?: string | null;
+  loyaltyStatus?: unknown;
+  [field: string]: unknown;
+};
 
 @WebSocketGateway({ cors: true })
 export class PrintGateway implements OnGatewayConnection, OnGatewayDisconnect {
@@ -19,7 +31,10 @@ export class PrintGateway implements OnGatewayConnection, OnGatewayDisconnect {
   server: Server;
   private readonly logger = new Logger('PrintGateway');
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly loyaltyService?: LoyaltyService,
+  ) {}
 
   /**
    * Só o agente com printToken válido entra na sala da loja. Este gateway divide o namespace com o
@@ -90,10 +105,34 @@ export class PrintGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   // Envia o pedido para a sala da loja específica
-  emitNovoPedido(storeId: string | number, pedido: any) {
+  emitNovoPedido(storeId: string | number, pedido: PrintOrder): void {
     const sala = printRoom(String(storeId));
     console.log(`📤 Enviando pedido #${pedido.id} para a sala: ${sala}`);
-    this.server.to(sala).emit('novo_pedido_imprimir', pedido);
+    void this.withLoyaltyStatus(storeId, pedido).then((comFidelidade) => {
+      this.server.to(sala).emit('novo_pedido_imprimir', comFidelidade);
+    });
+  }
+
+  /**
+   * O cupom mostra a fidelidade do cliente. Quem já calculou manda junto (criação, reimpressão); os demais
+   * envios (pedido editado, pendentes ao reconectar a impressora) calculam aqui. Falha não impede a impressão.
+   */
+  private async withLoyaltyStatus(
+    storeId: string | number,
+    pedido: PrintOrder,
+  ): Promise<PrintOrder> {
+    if (!pedido || pedido.loyaltyStatus !== undefined || !this.loyaltyService)
+      return pedido;
+    try {
+      const loyaltyStatus = await this.loyaltyService.getOrderLoyaltyStatus(
+        pedido.customerPhone,
+        pedido.storeId || String(storeId),
+        pedido,
+      );
+      return { ...pedido, loyaltyStatus };
+    } catch {
+      return pedido;
+    }
   }
 
   @SubscribeMessage('marcar_como_impresso')

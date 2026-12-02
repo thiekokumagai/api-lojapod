@@ -149,6 +149,8 @@ export class Order {
     pendingStamps: number;
     pendingPoints: number;
     pendingCashback: number;
+    /** O pedido já pontuou (creditado). */
+    orderEarned?: boolean;
   } | null;
 
   items?: OrderItem[];

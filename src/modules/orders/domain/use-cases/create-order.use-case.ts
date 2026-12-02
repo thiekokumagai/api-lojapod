@@ -30,6 +30,10 @@ import {
 } from '../../../referrals/domain/referrals.service';
 import { PublicFreightService } from '../services/public-freight.service';
 import {
+  comboVariationLabel,
+  findComboVariationItem,
+} from '../utils/combo-variation';
+import {
   TOTAL_TOLERANCE,
   assertPublicOrderTotals,
   loyaltyDiscountCap,
@@ -139,7 +143,10 @@ export class CreateOrderUseCase {
                         images: {
                           orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
                         },
-                        items: true,
+                        // As opções dizem se o item tem variação a escolher e dão o rótulo oficial dela
+                        items: {
+                          include: { options: { include: { option: true } } },
+                        },
                       },
                     },
                     productItem: true,
@@ -241,7 +248,7 @@ export class CreateOrderUseCase {
               ) {
                 // Produto possui variações, cliente deve ter escolhido
                 const chosen = clientSelections.find(
-                  (cs: any) => cs.productId === ci.productId,
+                  (cs: any) => cs?.productId === ci.productId,
                 );
                 if (!chosen || (!chosen.productItemId && !chosen.variation)) {
                   throw new BadRequestException(
@@ -249,47 +256,23 @@ export class CreateOrderUseCase {
                   );
                 }
 
-                // Validar se a variação escolhida pertence ao produto
-                let matchedItem: any = null;
-                if (chosen.productItemId) {
-                  matchedItem = p.items.find(
-                    (itm: any) => itm.id === chosen.productItemId,
-                  );
-                }
-                if (!matchedItem && chosen.variation) {
-                  const targetVar = chosen.variation.trim().toLowerCase();
-                  matchedItem = p.items.find((itm: any) => {
-                    const optVals = (itm.options || [])
-                      .map((o: any) => o.option?.value?.trim()?.toLowerCase())
-                      .filter(Boolean);
-                    const joined = optVals.join(' - ');
-                    return (
-                      joined === targetVar ||
-                      optVals.includes(targetVar) ||
-                      targetVar.includes(joined)
-                    );
-                  });
-                }
-
+                // Só vale item deste produto: pelo id ou pelo rótulo exato ("A - B" ou "A / B")
+                const matchedItem = findComboVariationItem(p.items, chosen);
                 if (!matchedItem) {
                   throw new BadRequestException(
                     `A variação "${chosen.variation || chosen.productItemId}" não pertence ao produto "${p.title}".`,
                   );
                 }
 
+                const label = comboVariationLabel(matchedItem);
                 if ((matchedItem.stock ?? 0) < ci.quantity * item.quantity) {
                   throw new BadRequestException(
-                    `A variação "${chosen.variation}" do produto "${p.title}" não possui estoque suficiente para o combo.`,
+                    `A variação "${label}" do produto "${p.title}" não possui estoque suficiente para o combo.`,
                   );
                 }
 
                 resolvedProductItemId = matchedItem.id;
-                resolvedVariation =
-                  chosen.variation ||
-                  (matchedItem.options || [])
-                    .map((o: any) => o.option?.value)
-                    .join(' - ') ||
-                  null;
+                resolvedVariation = label || null;
               } else {
                 // Produto simples sem variações
                 const totalStock = (p.items || []).reduce(

@@ -288,7 +288,11 @@ export class LoyaltyService {
         }
       }
 
-      const pending = await this.getPendingOrderEarning(storeId, program, order);
+      const { pending, credited } = await this.getOrderEarning(
+        storeId,
+        program,
+        order,
+      );
 
       return {
         programType: program.type,
@@ -303,6 +307,8 @@ export class LoyaltyService {
         pendingStamps: pending?.stamps ?? 0,
         pendingPoints: pending?.points ?? 0,
         pendingCashback: pending?.cashback ?? 0,
+        // Este pedido já pontuou (selo/pontos/cashback creditados): reimpressão mostra a fidelidade
+        orderEarned: credited,
       };
     } catch (err) {
       this.logger.error(
@@ -314,19 +320,20 @@ export class LoyaltyService {
   }
 
   /**
-   * Quanto o pedido ainda vai render quando for pago/concluído.
-   * Zero quando o pedido já foi creditado (reimpressão), foi cancelado, usou brinde
+   * Quanto o pedido ainda vai render quando for pago/concluído (`pending`) e se ele já foi creditado (`credited`).
+   * `pending` é nulo quando o pedido já foi creditado (reimpressão), foi cancelado, usou brinde
    * descartável ou não atinge o valor mínimo — mesmas regras de processOrderCompleted.
    */
-  private async getPendingOrderEarning(
+  private async getOrderEarning(
     storeId: string,
     program: Parameters<typeof calculateLoyaltyEarning>[0],
     order?: LoyaltyStatusOrderRef | null,
   ) {
-    if (!order?.id || order.status === 'CANCELLED') return null;
+    const none = { pending: null, credited: false };
+    if (!order?.id || order.status === 'CANCELLED') return none;
 
     const earning = calculateLoyaltyEarning(program, order.totalOrder);
-    if (!earning) return null;
+    if (!earning) return none;
 
     const [existingEarn, redemption] = await Promise.all([
       this.prisma.loyaltyTransaction.findFirst({
@@ -343,10 +350,11 @@ export class LoyaltyService {
       }),
     ]);
 
-    if (existingEarn) return null;
-    if (redemption && redemption.rewardType !== 'PROGRESSIVE_DISCOUNT') return null;
+    if (existingEarn) return { pending: null, credited: true };
+    if (redemption && redemption.rewardType !== 'PROGRESSIVE_DISCOUNT')
+      return none;
 
-    return earning;
+    return { pending: earning, credited: false };
   }
 
   /**

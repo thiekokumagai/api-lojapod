@@ -55,6 +55,7 @@ describe('LoyaltyService.getOrderLoyaltyStatus (api-lojapod)', () => {
       pendingStamps: 0,
       pendingPoints: 0,
       pendingCashback: 0,
+      orderEarned: false,
     });
   });
 
@@ -110,7 +111,12 @@ describe('LoyaltyService.getOrderLoyaltyStatus (api-lojapod)', () => {
         status: 'COMPLETED',
       });
 
-      expect(status).toMatchObject({ pointsBalance: 45, pendingStamps: 0, pendingPoints: 0 });
+      expect(status).toMatchObject({
+        pointsBalance: 45,
+        pendingStamps: 0,
+        pendingPoints: 0,
+        orderEarned: true,
+      });
     });
 
     it('pedido abaixo do mínimo não pontua', async () => {

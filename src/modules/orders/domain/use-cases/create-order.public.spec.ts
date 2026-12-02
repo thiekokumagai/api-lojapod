@@ -1384,3 +1384,146 @@ describe('CreateOrderUseCase — pedido público (loja virtual)', () => {
     });
   });
 });
+
+describe('CreateOrderUseCase — combo com variação escolhida', () => {
+  type SnapshotItem = {
+    productItemId?: string | null;
+    variation?: string | null;
+  };
+  type SavedComboOrder = {
+    items?: Array<{ comboSnapshot?: { items?: SnapshotItem[] } }>;
+  };
+
+  const opt = (value: string) => ({ option: { value } });
+  const camiseta = {
+    id: 'p1',
+    title: 'Camiseta',
+    price: 50,
+    promotionalPrice: null,
+    isVisible: true,
+    items: [
+      { id: 'pi-p-azul', stock: 3, options: [opt('P'), opt('Azul')] },
+      { id: 'pi-gg', stock: 0, options: [opt('GG')] },
+    ],
+  };
+  const combo = {
+    id: 'c1',
+    name: 'Combo Camiseta',
+    price: 70,
+    isActive: true,
+    imageUrl: null,
+    startDate: null,
+    endDate: null,
+    maxPerOrder: null,
+    maxTotalSales: null,
+    totalSold: 0,
+    items: [
+      {
+        productId: 'p1',
+        productItemId: null,
+        variation: null,
+        quantity: 1,
+        product: camiseta,
+      },
+    ],
+  };
+  const comboOrder = (comboSelections: Fields[] | undefined) =>
+    order({
+      paymentType: 'entrega',
+      paymentMethod: 'cash',
+      deliveryModality: 'STORE_PICKUP',
+      freight: 0,
+      itemsTotal: 70,
+      totalOrder: 70,
+      totalReceived: 0,
+      items: [
+        {
+          isCombo: true,
+          comboId: 'c1',
+          productName: 'Combo Camiseta',
+          quantity: 1,
+          price: 70,
+          comboSelections,
+        },
+      ],
+    });
+
+  /** Pedido manual do admin (sem as regras da loja pública). */
+  async function createAdmin(body: Fields) {
+    const { useCase, saveWithStockDecrement } = build({ combo });
+    const error = await useCase
+      .execute(body as never)
+      .then(() => null)
+      .catch((e: unknown) => e as Error);
+    const firstCall = saveWithStockDecrement.mock.calls[0] as
+      | [SavedComboOrder]
+      | undefined;
+    const saved = firstCall?.[0];
+    return {
+      error,
+      saveWithStockDecrement,
+      snapshotItem: saved?.items?.[0]?.comboSnapshot?.items?.[0],
+    };
+  }
+
+  it('grava a variação escolhida com id e rótulo do banco (baixa o estoque dela)', async () => {
+    const r = await createAdmin(
+      comboOrder([
+        {
+          productId: 'p1',
+          productItemId: 'pi-p-azul',
+          variation: 'texto do cliente',
+        },
+      ]),
+    );
+    expect(r.error).toBeNull();
+    // o repositório baixa o estoque pelo productItemId do snapshot (findProductItem)
+    expect(r.snapshotItem).toMatchObject({
+      productItemId: 'pi-p-azul',
+      variation: 'P - Azul',
+    });
+  });
+
+  it('loja pública manda só o rótulo "P / Azul": acha a variação exata', async () => {
+    const r = await createPublic(
+      { combo },
+      {
+        ...comboOrder([{ productId: 'p1', variation: 'P / Azul' }]),
+        paymentType: 'online',
+        paymentMethod: 'credit',
+        totalReceived: 70,
+      },
+    );
+    expect(r.error).toBeNull();
+    const saved = r.saved() as SavedComboOrder;
+    expect(saved.items?.[0]?.comboSnapshot?.items?.[0]).toMatchObject({
+      productItemId: 'pi-p-azul',
+      variation: 'P - Azul',
+    });
+  });
+
+  it('sem escolha, variação sem estoque ou de outro produto: recusa e não grava', async () => {
+    const semEscolha = await createAdmin(comboOrder(undefined));
+    expect(semEscolha.error?.message).toContain('selecione a variação');
+
+    const semEstoque = await createAdmin(
+      comboOrder([{ productId: 'p1', productItemId: 'pi-gg' }]),
+    );
+    expect(semEstoque.error?.message).toContain('não possui estoque');
+
+    const outroProduto = await createAdmin(
+      comboOrder([{ productId: 'p1', productItemId: 'pi-de-outro-produto' }]),
+    );
+    expect(outroProduto.error?.message).toContain('não pertence');
+
+    const trecho = await createAdmin(
+      comboOrder([{ productId: 'p1', variation: 'P - Azul - GG' }]),
+    );
+    expect(trecho.error?.message).toContain('não pertence');
+
+    for (const r of [semEscolha, semEstoque, outroProduto, trecho]) {
+      expect(r.error).toBeInstanceOf(BadRequestException);
+      expect(r.saveWithStockDecrement).not.toHaveBeenCalled();
+    }
+  });
+});

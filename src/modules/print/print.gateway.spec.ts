@@ -87,3 +87,52 @@ describe('PrintGateway - acesso do agente de impressão', () => {
     expect(prisma.order.updateMany).not.toHaveBeenCalled();
   });
 });
+
+describe('PrintGateway - fidelidade no cupom', () => {
+  const status = { programType: 'FREE_PRODUCT', orderEarned: true };
+
+  function setup(pending: unknown[] = []) {
+    const emit = jest.fn();
+    const prisma = {
+      store: {
+        findFirst: jest.fn().mockResolvedValue({ id: STORE_A, title: 'A' }),
+      },
+      order: { findMany: jest.fn().mockResolvedValue(pending) },
+    };
+    const loyalty = {
+      getOrderLoyaltyStatus: jest.fn().mockResolvedValue(status),
+    };
+    const gateway = new PrintGateway(prisma as any, loyalty as any);
+    gateway.server = { to: jest.fn(() => ({ emit })) } as any;
+    return { gateway, emit, loyalty };
+  }
+
+  const flush = () => new Promise((r) => setImmediate(r));
+
+  it('pedido pendente ao reconectar a impressora sai com o status de fidelidade', async () => {
+    const pedido = { id: 'p1', customerPhone: '66999990000', storeId: STORE_A };
+    const { gateway, emit, loyalty } = setup([pedido]);
+    await gateway.handleConnection(makeClient({ token: 'abc' }));
+    await flush();
+    expect(loyalty.getOrderLoyaltyStatus).toHaveBeenCalledWith(
+      '66999990000',
+      STORE_A,
+      pedido,
+    );
+    expect(emit).toHaveBeenCalledWith('novo_pedido_imprimir', {
+      ...pedido,
+      loyaltyStatus: status,
+    });
+  });
+
+  it('quem já mandou a fidelidade (criação, reimpressão) não recalcula', async () => {
+    const { gateway, emit, loyalty } = setup();
+    gateway.emitNovoPedido(STORE_A, { id: 'p2', loyaltyStatus: null });
+    await flush();
+    expect(loyalty.getOrderLoyaltyStatus).not.toHaveBeenCalled();
+    expect(emit).toHaveBeenCalledWith('novo_pedido_imprimir', {
+      id: 'p2',
+      loyaltyStatus: null,
+    });
+  });
+});
