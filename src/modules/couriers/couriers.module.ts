@@ -22,6 +22,7 @@ import { GetPublicCourierRouteUseCase } from './domain/use-cases/get-public-cour
 import { StartPublicCourierRouteUseCase } from './domain/use-cases/start-public-courier-route.use-case';
 import { AcceptPublicCourierRouteUseCase } from './domain/use-cases/accept-public-courier-route.use-case';
 import { DeliverPublicRouteOrderUseCase } from './domain/use-cases/deliver-public-route-order.use-case';
+import { EditCourierRouteUseCase } from './domain/use-cases/edit-courier-route.use-case';
 
 @Module({
   imports: [PrismaModule, LoyaltyModule, ReferralsModule, OrdersModule],
@@ -44,6 +45,7 @@ import { DeliverPublicRouteOrderUseCase } from './domain/use-cases/deliver-publi
     StartPublicCourierRouteUseCase,
     AcceptPublicCourierRouteUseCase,
     DeliverPublicRouteOrderUseCase,
+    EditCourierRouteUseCase,
   ],
 })
 export class CouriersModule {}

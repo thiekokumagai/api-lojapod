@@ -10,21 +10,19 @@ import { PrismaService } from '../../../../../prisma/prisma.service';
 import { UpdateOrderStatusUseCase } from '../../../orders/domain/use-cases/update-order-status.use-case';
 import { OrderStatus } from '../../../orders/domain/entities/order.entity';
 import {
-  isRouteCourier,
   isRouteExpired,
+  isRouteOpenByLink,
   readRouteMetadata,
-  type CourierIdentityInput,
   type RouteDelivery,
 } from '../utils/public-route';
 
 export interface DeliverPublicRouteOrderInput {
-  identity?: CourierIdentityInput | null;
   orderId: string;
 }
 
 /**
  * "Entregue" numa parada da rota, pelo motoboy no link.
- * - Confere se nome e telefone são do motoboy da rota.
+ * - Rota com motoboy ativo: o link basta (a entrega fica em nome do motoboy da rota).
  * - Marca o pedido como entregue (COMPLETED) pelo mesmo fluxo do admin.
  * - NÃO altera o pagamento (paymentStatus fica em aberto para conferência com os comprovantes no acerto).
  * - Repetir não duplica nada.
@@ -62,7 +60,7 @@ export class DeliverPublicRouteOrderUseCase {
     const meta = readRouteMetadata(route.routeMetadata);
     if (isRouteExpired(meta, route.createdAt))
       throw new GoneException('Esta rota expirou após 48 horas');
-    if (!route.courierId || !isRouteCourier(route.courier, input.identity)) {
+    if (!isRouteOpenByLink(route.courierId, route.courier)) {
       throw new ForbiddenException(
         'Entre na rota com seu nome e telefone para marcar as entregas.',
       );

@@ -5,8 +5,7 @@ import {
   getRouteExpiresAt,
   getRouteStatus,
   isRouteExpired,
-  isRouteCourier,
-  type CourierIdentityInput,
+  isRouteOpenByLink,
   readRouteMetadata,
 } from '../utils/public-route';
 
@@ -15,10 +14,10 @@ export class GetPublicCourierRouteUseCase {
   constructor(private prisma: PrismaService) {}
 
   /**
-   * Sem nome e telefone do motoboy da rota devolve só uma prévia: bairros, quantidade de paradas e taxa.
-   * O link vai para o grupo de WhatsApp; nome, telefone e endereço dos clientes só para quem entrou na rota.
+   * Rota com motoboy: completa para quem tiver o link. Rota aberta (sem motoboy): só a prévia (bairros,
+   * quantidade de paradas e taxa); a página manda para o formulário de nome e telefone.
    */
-  async execute(token: string, identity?: CourierIdentityInput | null) {
+  async execute(token: string) {
     if (!token || typeof token !== 'string') {
       throw new NotFoundException('Rota não encontrada');
     }
@@ -92,7 +91,10 @@ export class GetPublicCourierRouteUseCase {
     }
 
     const status = getRouteStatus(transaction.courierId);
-    const hasAccess = status === 'ASSIGNED' && isRouteCourier(transaction.courier, identity);
+    const hasAccess = isRouteOpenByLink(
+      transaction.courierId,
+      transaction.courier,
+    );
     const deliveries = hasAccess ? metadata.deliveries || {} : {};
 
     // Ordenar paradas conforme a ordem salva em routeMetadata.orderIds

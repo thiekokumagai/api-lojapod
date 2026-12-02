@@ -45,6 +45,40 @@ describe('AcceptPublicCourierRouteUseCase (entrar na rota pelo link)', () => {
     useCase = new AcceptPublicCourierRouteUseCase(prisma, events);
   });
 
+  it('telefone já cadastrado com outro nome: atribui a esse cadastro e devolve nome e telefone dele', async () => {
+    {
+      prisma.courierTransaction.findFirst.mockResolvedValueOnce(openRoute());
+      prisma.courier.findMany.mockResolvedValueOnce([
+        {
+          id: 'c-7',
+          name: 'Vitinho',
+          phone: '(67) 99112-2210',
+          isActive: true,
+        },
+      ]);
+      prisma.courierTransaction.findFirst.mockResolvedValueOnce(null);
+
+      const res = await useCase.execute('tok', {
+        name: 'Thieko kumagai',
+        phone: '(67) 99112-2210',
+      });
+
+      expect(res.resumed).toBe(false);
+      // O celular passa a guardar o cadastro (o nome digitado não abriria a rota)
+      expect(res.courier).toEqual({
+        id: 'c-7',
+        name: 'Vitinho',
+        phone: '(67) 99112-2210',
+      });
+      expect(res).not.toHaveProperty('courierKey');
+      expect(prisma.courierTransaction.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ courierId: 'c-7' }),
+        }),
+      );
+    }
+  });
+
   it('telefone novo: cria o motoboy na loja da rota e atribui a rota', async () => {
     prisma.courierTransaction.findFirst.mockResolvedValueOnce(openRoute());
 
@@ -172,7 +206,7 @@ describe('AcceptPublicCourierRouteUseCase (entrar na rota pelo link)', () => {
       });
 
       expect(res.resumed).toBe(true);
-      expect(res.courier).toEqual({ id: 'c-1', name: 'João Silva' });
+      expect(res.courier).toEqual({ id: 'c-1', name: 'João Silva', phone: '(66) 99999-0000' });
       expect(prisma.courierTransaction.update).not.toHaveBeenCalled();
       expect(prisma.courier.create).not.toHaveBeenCalled();
     });
@@ -228,7 +262,6 @@ describe('DeliverPublicRouteOrderUseCase (botão "Entregue")', () => {
   let prisma: any;
   let updateStatus: any;
   let useCase: DeliverPublicRouteOrderUseCase;
-  const identity = { name: 'João', phone: '66999990000' };
 
   const route = (over: any = {}) => ({
     id: 'tx-1',
@@ -263,7 +296,6 @@ describe('DeliverPublicRouteOrderUseCase (botão "Entregue")', () => {
     prisma.courierTransaction.findFirst.mockResolvedValue(route());
 
     const res = await useCase.execute('tok', {
-      identity,
       orderId: 'o-1',
     });
 
@@ -301,7 +333,6 @@ describe('DeliverPublicRouteOrderUseCase (botão "Entregue")', () => {
       }),
     );
     const res = await useCase.execute('tok', {
-      identity,
       orderId: 'o-1',
     });
     expect(res.alreadyDelivered).toBe(true);
@@ -310,28 +341,33 @@ describe('DeliverPublicRouteOrderUseCase (botão "Entregue")', () => {
     expect(prisma.$executeRaw).not.toHaveBeenCalled();
   });
 
-  it('sem nome e telefone do motoboy da rota não entrega', async () => {
-    prisma.courierTransaction.findFirst.mockResolvedValue(route());
-    await expect(
-      useCase.execute('tok', { identity: { name: 'Outro', phone: '66911112222' }, orderId: 'o-1' }),
-    ).rejects.toThrow(ForbiddenException);
-    await expect(
-      useCase.execute('tok', { identity: null, orderId: 'o-1' }),
-    ).rejects.toThrow(ForbiddenException);
+  it('rota ainda sem motoboy ou com motoboy desativado não entrega', async () => {
+    prisma.courierTransaction.findFirst.mockResolvedValue(
+      route({ courierId: null, courier: null }),
+    );
+    await expect(useCase.execute('tok', { orderId: 'o-1' })).rejects.toThrow(
+      ForbiddenException,
+    );
+    prisma.courierTransaction.findFirst.mockResolvedValue(
+      route({ courier: { ...route().courier, isActive: false } }),
+    );
+    await expect(useCase.execute('tok', { orderId: 'o-1' })).rejects.toThrow(
+      ForbiddenException,
+    );
     expect(updateStatus.execute).not.toHaveBeenCalled();
   });
 
   it('recusa pedido cancelado, de fora da rota ou de outra loja', async () => {
     prisma.courierTransaction.findFirst.mockResolvedValue(route());
-    await expect(
-      useCase.execute('tok', { identity, orderId: 'o-2' }),
-    ).rejects.toThrow(ConflictException);
-    await expect(
-      useCase.execute('tok', { identity, orderId: 'nao-existe' }),
-    ).rejects.toThrow(NotFoundException);
-    await expect(
-      useCase.execute('tok', { identity, orderId: 'o-x' }),
-    ).rejects.toThrow(NotFoundException);
+    await expect(useCase.execute('tok', { orderId: 'o-2' })).rejects.toThrow(
+      ConflictException,
+    );
+    await expect(useCase.execute('tok', { orderId: 'nao-existe' })).rejects.toThrow(
+      NotFoundException,
+    );
+    await expect(useCase.execute('tok', { orderId: 'o-x' })).rejects.toThrow(
+      NotFoundException,
+    );
     expect(updateStatus.execute).not.toHaveBeenCalled();
   });
 
@@ -340,8 +376,8 @@ describe('DeliverPublicRouteOrderUseCase (botão "Entregue")', () => {
     prisma.courierTransaction.findFirst.mockResolvedValue(
       route({ createdAt: old }),
     );
-    await expect(
-      useCase.execute('tok', { identity, orderId: 'o-1' }),
-    ).rejects.toThrow(GoneException);
+    await expect(useCase.execute('tok', { orderId: 'o-1' })).rejects.toThrow(
+      GoneException,
+    );
   });
 });

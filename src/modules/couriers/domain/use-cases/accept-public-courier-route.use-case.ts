@@ -86,7 +86,7 @@ export class AcceptPublicCourierRouteUseCase {
       }
       return {
         resumed: true,
-        courier: { id: route.courier.id, name: route.courier.name },
+        ...this.access(route.courier),
       };
     }
 
@@ -165,7 +165,14 @@ export class AcceptPublicCourierRouteUseCase {
 
     return {
       resumed: false,
-      courier: { id: courier.id, name: courier.name },
+      ...this.access(courier),
+    };
+  }
+
+  /** Nome e telefone COMO ESTÃO NO CADASTRO (o motoboy é achado pelo telefone e pode ter digitado outro nome). */
+  private access(courier: { id: string; name: string; phone: string }) {
+    return {
+      courier: { id: courier.id, name: courier.name, phone: courier.phone },
     };
   }
 }

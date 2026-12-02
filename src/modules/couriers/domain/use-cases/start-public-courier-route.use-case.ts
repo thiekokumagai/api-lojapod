@@ -1,13 +1,13 @@
 import { Injectable, NotFoundException, GoneException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../../../../../prisma/prisma.service';
 import { EventsGateway } from '../../../events/events.gateway';
-import { isRouteCourier, isRouteExpired, readRouteMetadata, type CourierIdentityInput } from '../utils/public-route';
+import { isRouteExpired, isRouteOpenByLink, readRouteMetadata } from '../utils/public-route';
 
 @Injectable()
 export class StartPublicCourierRouteUseCase {
   constructor(private prisma: PrismaService, private eventsGateway: EventsGateway) {}
 
-  async execute(token: string, identity?: CourierIdentityInput | null) {
+  async execute(token: string) {
     if (!token || typeof token !== 'string') {
       throw new NotFoundException('Rota não encontrada');
     }
@@ -44,8 +44,8 @@ export class StartPublicCourierRouteUseCase {
       throw new GoneException('Esta rota expirou após 48 horas');
     }
 
-    // Só quem entrou na rota (nome + telefone) pode iniciar: o link pode estar no grupo.
-    if (!transaction.courierId || !isRouteCourier(transaction.courier, identity)) {
+    // Rota com motoboy ativo: o link basta, e a rota sai em nome do motoboy dela. Rota aberta: aceitar antes.
+    if (!isRouteOpenByLink(transaction.courierId, transaction.courier)) {
       throw new ForbiddenException('Entre na rota com seu nome e telefone para iniciar.');
     }
 

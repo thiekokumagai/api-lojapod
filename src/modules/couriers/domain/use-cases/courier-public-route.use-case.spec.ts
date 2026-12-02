@@ -2,8 +2,6 @@ import { RegisterCourierFeeUseCase } from './register-courier-fee.use-case';
 import { GetPublicCourierRouteUseCase } from './get-public-courier-route.use-case';
 import { StartPublicCourierRouteUseCase } from './start-public-courier-route.use-case';
 import { NotFoundException, GoneException, ForbiddenException } from '@nestjs/common';
-const JOAO = { name: 'João', phone: '11999999999' };
-const THIEKO = { name: 'Thieko', phone: '11999999999' };
 
 describe('Courier Public Route UseCases', () => {
   let prisma: any;
@@ -107,7 +105,7 @@ describe('Courier Public Route UseCases', () => {
         ],
       });
 
-      const res: any = await getPublicUseCase.execute('valid-token', JOAO);
+      const res: any = await getPublicUseCase.execute('valid-token');
       expect(res.access).toBe('FULL');
       expect(res.orders).toHaveLength(2);
       expect(res.orders[0].id).toBe('order-b');
@@ -155,7 +153,7 @@ describe('Courier Public Route UseCases', () => {
         ],
       });
 
-      const res: any = await getPublicUseCase.execute('valid-token', THIEKO);
+      const res: any = await getPublicUseCase.execute('valid-token');
       expect(prisma.courierTransaction.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({
           include: expect.objectContaining({
@@ -192,7 +190,7 @@ describe('Courier Public Route UseCases', () => {
       prisma.order.updateMany.mockResolvedValue({ count: 2 });
       prisma.courierTransaction.update.mockResolvedValue({});
 
-      const result = await startPublicUseCase.execute('valid-token', JOAO);
+      const result = await startPublicUseCase.execute('valid-token');
       expect(result.success).toBe(true);
       expect(result.dispatchedOrdersCount).toBe(2);
       expect(prisma.order.updateMany).toHaveBeenCalledWith({
@@ -222,7 +220,7 @@ describe('Courier Public Route UseCases', () => {
         ],
       });
 
-      const result = await startPublicUseCase.execute('valid-token', JOAO);
+      const result = await startPublicUseCase.execute('valid-token');
       expect(result.success).toBe(true);
       expect(result.alreadyStarted).toBe(true);
       expect(result.startedAt).toBe(existingStartedAt);
@@ -294,31 +292,29 @@ describe('Courier Public Route UseCases', () => {
       expect(JSON.stringify(res)).not.toMatch(/Maria|66999990000|Rua B/);
     });
 
-    it('rota de outro motoboy, com outros dados, também fica só na prévia', async () => {
+    it('rota com motoboy abre completa só com o link (sem chave, decisão do usuário)', async () => {
       prisma.courierTransaction.findFirst.mockResolvedValue({
         ...openRoute(),
         courierId: 'c-1',
         courier: { id: 'c-1', name: 'João Silva', phone: '66988887777', isActive: true },
         routeMetadata: { orderIds: ['o-1'], status: 'ASSIGNED', },
       });
-      const res: any = await getPublicUseCase.execute('valid-token', { name: 'Pedro', phone: '66911112222' });
-      expect(res.access).toBe('PREVIEW');
-      expect(res.courier).toEqual({ id: null, name: 'João', phone: null });
-      expect(JSON.stringify(res)).not.toMatch(/Maria|66988887777/);
+      const res: any = await getPublicUseCase.execute('valid-token');
+      expect(res.access).toBe('FULL');
+      expect(res.orders[0]).toMatchObject({ customerName: 'Maria', street: 'Rua B' });
     });
 
-    it('iniciar sem os dados do motoboy da rota é recusado e não mexe nos pedidos', async () => {
+    it('motoboy da rota desativado: iniciar é recusado e não mexe nos pedidos', async () => {
       prisma.courierTransaction.findFirst.mockResolvedValue({
         id: 'tx-1',
         createdAt: new Date(),
         storeId: 'store-1',
         courierId: 'c-1',
-        courier: { id: 'c-1', name: 'João', phone: '11999999999', isActive: true },
+        courier: { id: 'c-1', name: 'João', phone: '11999999999', isActive: false },
         routeMetadata: {},
         orders: [{ id: 'o-1', status: 'CONFIRMED', storeId: 'store-1' }],
       });
       await expect(startPublicUseCase.execute('valid-token')).rejects.toThrow(ForbiddenException);
-      await expect(startPublicUseCase.execute('valid-token', { name: 'Outro', phone: '66911112222' })).rejects.toThrow(ForbiddenException);
       expect(prisma.order.updateMany).not.toHaveBeenCalled();
     });
 
@@ -331,7 +327,7 @@ describe('Courier Public Route UseCases', () => {
         routeMetadata: {},
         orders: [],
       });
-      await expect(startPublicUseCase.execute('valid-token', JOAO)).rejects.toThrow(ForbiddenException);
+      await expect(startPublicUseCase.execute('valid-token')).rejects.toThrow(ForbiddenException);
     });
   });
 });

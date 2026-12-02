@@ -4,9 +4,8 @@ import type { Prisma } from '@prisma/client';
  * Regras puras da rota pública do motoboy (link `/rota/:token`).
  *
  * A rota é a taxa FEE do motoboy. Ela pode nascer sem motoboy (rota "aberta", compartilhada no grupo de
- * WhatsApp): quem abrir o link e informar nome e telefone fica com ela. Não há chave de acesso: o celular
- * guarda nome e telefone e manda em cada pedido; ver os dados dos clientes, iniciar e marcar entregas só
- * vale para quem tem o telefone e o primeiro nome do motoboy da rota.
+ * WhatsApp): quem abrir o link e informar nome e telefone fica com ela. Não há chave de acesso (decisão do
+ * usuário): com motoboy na rota, quem tiver o link vê a rota completa, inicia e marca entregas em nome dele.
  */
 
 export type PublicRouteStatus = 'OPEN' | 'ASSIGNED';
@@ -119,25 +118,14 @@ export function firstName(name: string | null | undefined): string {
   return (name ?? '').trim().split(/\s+/)[0] || 'outro motoboy';
 }
 
-/** Quem está no celular (nome e telefone salvos), mandado em cada pedido da página da rota. */
-export interface CourierIdentityInput {
-  name?: string | null;
-  phone?: string | null;
-}
-
 /**
- * É o motoboy desta rota? Telefone igual (só dígitos, sem 55) e mesmo primeiro nome, e cadastro ativo.
- * Substitui a antiga chave por rota: o motoboy troca de celular só digitando nome e telefone de novo.
+ * A rota abre completa pelo link? Só quando já tem motoboy e o cadastro dele está ativo. Sem chave e sem
+ * nome/telefone: o link basta (risco aceito pelo usuário). Rota aberta mostra só a prévia e manda para o
+ * formulário de entrada.
  */
-export function isRouteCourier(
-  courier: { name: string; phone: string; isActive?: boolean | null } | null | undefined,
-  identity: CourierIdentityInput | null | undefined,
+export function isRouteOpenByLink(
+  courierId: string | null | undefined,
+  courier: { isActive?: boolean | null } | null | undefined,
 ): boolean {
-  if (!courier || !identity) return false;
-  if (courier.isActive === false) return false;
-  if (!isValidCourierPhone(identity.phone)) return false;
-  return (
-    normalizeCourierPhone(courier.phone) === normalizeCourierPhone(identity.phone) &&
-    firstNamesMatch(courier.name, identity.name)
-  );
+  return !!courierId && !!courier && courier.isActive !== false;
 }

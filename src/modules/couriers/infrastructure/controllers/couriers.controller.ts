@@ -11,6 +11,7 @@ import { GetCourierUseCase } from '../../domain/use-cases/get-courier.use-case';
 import { DeleteCourierTransactionUseCase } from '../../domain/use-cases/delete-courier-transaction.use-case';
 import { AdjustCourierFeeUseCase } from '../../domain/use-cases/adjust-courier-fee.use-case';
 import { GetCourierRoutesUseCase } from '../../domain/use-cases/get-courier-routes.use-case';
+import { EditCourierRouteUseCase } from '../../domain/use-cases/edit-courier-route.use-case';
 
 import { RequireWritePermissions } from '../../../auth/infrastructure/decorators/permissions.decorator';
 
@@ -30,6 +31,7 @@ export class CouriersController {
     private readonly deleteCourierTransactionUseCase: DeleteCourierTransactionUseCase,
     private readonly adjustCourierFeeUseCase: AdjustCourierFeeUseCase,
     private readonly getCourierRoutesUseCase: GetCourierRoutesUseCase,
+    private readonly editCourierRouteUseCase: EditCourierRouteUseCase,
   ) {}
 
   @Get()
@@ -70,6 +72,39 @@ export class CouriersController {
     @Req() req: Request & { user?: { storeId?: string } },
   ) {
     return this.getCourierRoutesUseCase.execute(ids, req.user?.storeId);
+  }
+
+  /** Mapa de Entregas: incluir pedidos livres ou tirar pedidos que ainda não saíram de uma rota já criada. */
+  @Patch('routes/:id/orders')
+  async editRouteOrders(
+    @Param('id') id: string,
+    @Body()
+    body: {
+      addOrderIds?: string[];
+      removeOrderIds?: string[];
+      stopsCoordinates?: Record<string, unknown>;
+    },
+    @Req() req: Request & { user?: { storeId?: string } },
+  ) {
+    return this.editCourierRouteUseCase.editOrders({
+      routeId: id,
+      storeId: req.user?.storeId,
+      addOrderIds: body?.addOrderIds,
+      removeOrderIds: body?.removeOrderIds,
+      stopsCoordinates: body?.stopsCoordinates,
+    });
+  }
+
+  /** Mapa de Entregas: cancelar a rota inteira (pedidos voltam livres e a taxa do motoboy é apagada). */
+  @Post('routes/:id/cancel')
+  async cancelRoute(
+    @Param('id') id: string,
+    @Req() req: Request & { user?: { storeId?: string } },
+  ) {
+    return this.editCourierRouteUseCase.cancel({
+      routeId: id,
+      storeId: req.user?.storeId,
+    });
   }
 
   @Get(':id')
