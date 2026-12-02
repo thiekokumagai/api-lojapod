@@ -9,6 +9,7 @@ import { buildSalesChart, withPreviousSales } from '../utils/sales-chart.util';
 import {
   RankingSortBy,
   calculateOrderItemsProfit,
+  collectUnresolvedComboProductIds,
   resolveItemUnitCost,
 } from '../utils/sales-profit.util';
 import {
@@ -129,7 +130,18 @@ export class GetDashboardStatsUseCase {
                 category: true,
               },
             },
-            combo: { include: { category: true } },
+            combo: {
+              include: {
+                category: true,
+                items: {
+                  select: {
+                    productId: true,
+                    quantity: true,
+                    product: { select: { costPrice: true } },
+                  },
+                },
+              },
+            },
           },
         },
       },
@@ -238,6 +250,11 @@ export class GetDashboardStatsUseCase {
     const productSalesMap = new Map<string, RankingEntry>();
     const chartOrders: { createdAt: Date; vendas: number; lucro: number }[] = [];
 
+    const comboProductCosts = await this.loadComboProductCosts(
+      orders,
+      filters.storeId,
+    );
+
     for (const order of orders) {
       const items = order.items ?? [];
       let orderLucro = 0;
@@ -250,7 +267,7 @@ export class GetDashboardStatsUseCase {
         items: items.map((item) => ({
           price: Number(item.price),
           quantity: item.quantity,
-          unitCost: resolveItemUnitCost(item),
+          unitCost: resolveItemUnitCost(item, comboProductCosts),
         })),
       });
 
@@ -443,6 +460,17 @@ export class GetDashboardStatsUseCase {
               customizationSnapshot: true,
               weightKg: true,
               product: { select: { costPrice: true } },
+              combo: {
+                select: {
+                  items: {
+                    select: {
+                      productId: true,
+                      quantity: true,
+                      product: { select: { costPrice: true } },
+                    },
+                  },
+                },
+              },
             },
           },
         },
@@ -459,6 +487,8 @@ export class GetDashboardStatsUseCase {
     let receitaComCusto = 0;
     const serie: { createdAt: Date; vendas: number; lucro: number }[] = [];
 
+    const comboProductCosts = await this.loadComboProductCosts(orders, storeId);
+
     for (const order of orders) {
       totalVendas += Number(order.totalOrder);
       const items = order.items ?? [];
@@ -472,7 +502,7 @@ export class GetDashboardStatsUseCase {
         items: items.map((item) => ({
           price: Number(item.price),
           quantity: item.quantity,
-          unitCost: resolveItemUnitCost(item),
+          unitCost: resolveItemUnitCost(item, comboProductCosts),
         })),
       });
       items.forEach((item, idx) => {
@@ -520,5 +550,27 @@ export class GetDashboardStatsUseCase {
 
     // `serie` só alimenta o gráfico; não vai na resposta.
     return { summary, serie };
+  }
+
+  private async loadComboProductCosts(
+    orders: ReadonlyArray<{ items?: ReadonlyArray<any> | null }>,
+    storeId?: string,
+  ): Promise<Map<string, number | null>> {
+    const map = new Map<string, number | null>();
+    const missingIds = collectUnresolvedComboProductIds(orders);
+    if (missingIds.length === 0) return map;
+
+    const products = await this.prisma.product.findMany({
+      where: {
+        id: { in: missingIds },
+        ...(storeId ? { storeId } : {}),
+      },
+      select: { id: true, costPrice: true },
+    });
+    for (const p of products) {
+      const c = Number(p.costPrice || 0);
+      map.set(p.id, c > 0 ? c : null);
+    }
+    return map;
   }
 }

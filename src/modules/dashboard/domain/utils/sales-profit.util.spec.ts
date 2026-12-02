@@ -162,3 +162,78 @@ describe('resolveItemUnitCost e resolveCustomizationExtraCost — custo de ingre
     ).toBe(10);
   });
 });
+
+describe('resolveItemUnitCost — combo usa custo atual dos componentes', () => {
+  it('prefere costPrice atual dos produtos de combo.items mesmo quando snapshot tinha 0', () => {
+    const cost = resolveItemUnitCost({
+      isCombo: true,
+      comboId: 'c1',
+      comboSnapshot: {
+        items: [
+          { productId: 'p1', productCostPrice: 0, quantity: 1 },
+          { productId: 'p2', productCostPrice: 0, quantity: 2 },
+        ],
+      },
+      combo: {
+        items: [
+          { productId: 'p1', quantity: 1, product: { costPrice: 40 } },
+          { productId: 'p2', quantity: 2, product: { costPrice: 15 } },
+        ],
+      },
+    });
+    expect(cost).toBe(70);
+  });
+
+  it('usa combo.items quando comboSnapshot está ausente', () => {
+    const cost = resolveItemUnitCost({
+      isCombo: true,
+      comboId: 'c1',
+      comboSnapshot: null,
+      combo: {
+        items: [
+          { productId: 'p1', quantity: 1, product: { costPrice: 35 } },
+          { productId: 'p2', quantity: 2, product: { costPrice: 12.5 } },
+        ],
+      },
+    });
+    expect(cost).toBe(60);
+  });
+
+  it('retorna null quando algum componente do combo não tem custo atual cadastrado', () => {
+    const cost = resolveItemUnitCost({
+      isCombo: true,
+      comboId: 'c1',
+      comboSnapshot: {
+        items: [
+          { productId: 'p1', productCostPrice: 0, quantity: 1 },
+          { productId: 'p2', productCostPrice: 0, quantity: 1 },
+        ],
+      },
+      combo: {
+        items: [
+          { productId: 'p1', quantity: 1, product: { costPrice: 40 } },
+          { productId: 'p2', quantity: 1, product: { costPrice: null } },
+        ],
+      },
+    });
+    expect(cost).toBeNull();
+  });
+
+  it('usa mapa de custos atuais quando combo foi editado/removido e cai no snapshot se produto sumiu', () => {
+    const costFromMap = resolveItemUnitCost(
+      {
+        isCombo: true,
+        comboId: 'c1',
+        combo: null,
+        comboSnapshot: {
+          items: [
+            { productId: 'p1', productCostPrice: 0, quantity: 1 },
+            { productId: 'p-deleted', productCostPrice: 20, quantity: 2 },
+          ],
+        },
+      },
+      new Map([['p1', 30]]),
+    );
+    expect(costFromMap).toBe(70);
+  });
+});

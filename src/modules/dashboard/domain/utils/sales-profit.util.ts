@@ -1,6 +1,7 @@
 // Cálculo de lucro bruto de produto para o Dashboard.
-// Usa o custo ATUAL do produto (Product.costPrice); no combo, o custo gravado
-// no comboSnapshot (productCostPrice). Frete fica fora: não entra na receita nem no custo.
+// Usa o custo ATUAL do produto (Product.costPrice), inclusive nos componentes de combo
+// (com fallback para productCostPrice do comboSnapshot se o produto foi removido).
+// Frete fica fora: não entra na receita nem no custo.
 
 export type RankingSortBy = 'quantity' | 'revenue' | 'profit' | 'margin';
 
@@ -79,10 +80,23 @@ export function calculateOrderItemsProfit(order: ProfitOrderInput): ItemProfit[]
   });
 }
 
-interface CostSourceItem {
+interface ComboComponentSnapshot {
+  productId?: string | null;
+  productCostPrice?: unknown;
+  quantity?: unknown;
+}
+
+interface ComboComponentCurrent {
+  productId?: string | null;
+  quantity?: unknown;
+  product?: { costPrice?: unknown } | null;
+}
+
+export interface CostSourceItem {
   isCombo?: boolean;
   comboId?: string | null;
   comboSnapshot?: unknown;
+  combo?: { items?: ComboComponentCurrent[] | null } | null;
   customizationSnapshot?: unknown;
   /** Venda por peso: o costPrice do produto é por kg e o item (quantity 1) custa custo/kg × peso. */
   weightKg?: unknown;
@@ -90,28 +104,103 @@ interface CostSourceItem {
 }
 
 /**
+ * Coleta os productIds de comboSnapshot.items que não vieram em item.combo.items
+ * (ex.: combo editado ou excluído após a venda) para buscar o custo atual em lote.
+ */
+export function collectUnresolvedComboProductIds(
+  orders: ReadonlyArray<{ items?: ReadonlyArray<CostSourceItem> | null }>,
+): string[] {
+  const missing = new Set<string>();
+  for (const order of orders) {
+    for (const item of order.items ?? []) {
+      const isCombo = !!(item.isCombo || item.comboId || item.comboSnapshot);
+      if (!isCombo) continue;
+      const snapshot = item.comboSnapshot as
+        | { items?: ComboComponentSnapshot[] }
+        | null
+        | undefined;
+      if (!Array.isArray(snapshot?.items)) continue;
+      const loaded = new Set(
+        (item.combo?.items ?? [])
+          .filter((ci) => ci?.productId && ci.product)
+          .map((ci) => ci.productId as string),
+      );
+      for (const comp of snapshot.items) {
+        if (comp?.productId && !loaded.has(comp.productId)) {
+          missing.add(comp.productId);
+        }
+      }
+    }
+  }
+  return Array.from(missing);
+}
+
+/**
  * Custo unitário do item vendido. Retorna null se não houver custo confiável:
  * produto sem costPrice, ou combo com algum componente sem custo (somar só uma
  * parte esconderia o buraco e inflaria a margem).
+ * No combo, prioriza o custo atual (Product.costPrice) dos componentes; se o
+ * produto não existir mais, usa o productCostPrice do comboSnapshot como fallback.
  */
-export function resolveItemUnitCost(item: CostSourceItem): number | null {
+export function resolveItemUnitCost(
+  item: CostSourceItem,
+  productCostById?: ReadonlyMap<string, number | null>,
+): number | null {
   const isCombo = !!(item.isCombo || item.comboId || item.comboSnapshot);
 
   if (isCombo) {
+    const currentCostByProductId = new Map<string, number | null>();
+    if (productCostById) {
+      for (const [pid, cost] of productCostById) {
+        currentCostByProductId.set(pid, cost);
+      }
+    }
+    if (Array.isArray(item.combo?.items)) {
+      for (const ci of item.combo.items) {
+        if (ci?.productId && ci.product) {
+          const c = Number(ci.product.costPrice || 0);
+          currentCostByProductId.set(ci.productId, c > 0 ? c : null);
+        }
+      }
+    }
+
     const snapshot = item.comboSnapshot as
-      | { items?: { productCostPrice?: unknown; quantity?: unknown }[] }
+      | { items?: ComboComponentSnapshot[] }
       | null
       | undefined;
-    const components = snapshot?.items;
-    if (!Array.isArray(components) || components.length === 0) return null;
+    const snapshotItems = snapshot?.items;
+    if (Array.isArray(snapshotItems) && snapshotItems.length > 0) {
+      let total = 0;
+      for (const comp of snapshotItems) {
+        const qty = Number(comp.quantity || 1);
+        if (!(qty > 0)) return null;
+        let compCost: number;
+        if (comp.productId && currentCostByProductId.has(comp.productId)) {
+          compCost = Number(currentCostByProductId.get(comp.productId) || 0);
+        } else {
+          compCost = Number(comp.productCostPrice || 0);
+        }
+        if (!(compCost > 0)) return null;
+        total += compCost * qty;
+      }
+      return total > 0 ? round2(total) : null;
+    }
+
+    const comboItems = item.combo?.items;
+    if (!Array.isArray(comboItems) || comboItems.length === 0) return null;
 
     let total = 0;
-    for (const comp of components) {
-      const compCost = Number(comp.productCostPrice || 0);
+    for (const ci of comboItems) {
+      const qty = Number(ci.quantity || 1);
+      if (!(qty > 0)) return null;
+      const compCost =
+        ci.productId && currentCostByProductId.has(ci.productId)
+          ? Number(currentCostByProductId.get(ci.productId) || 0)
+          : Number(ci.product?.costPrice || 0);
       if (!(compCost > 0)) return null;
-      total += compCost * Number(comp.quantity || 1);
+      total += compCost * qty;
     }
-    return total > 0 ? total : null;
+    return total > 0 ? round2(total) : null;
   }
 
   const costPerUnit = Math.max(0, Number(item.product?.costPrice || 0));

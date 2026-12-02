@@ -292,3 +292,119 @@ describe('GetDashboardStatsUseCase - lucro e ranking', () => {
     });
   });
 });
+
+describe('GetDashboardStatsUseCase — custo atual de combos', () => {
+  const baseOrder = {
+    couponDiscount: 0,
+    paymentDiscount: 0,
+    receiptDiscount: 0,
+    cardFee: 0,
+    totalOrder: 0,
+    createdAt: new Date(),
+  };
+
+  it('combo com todos componentes com custo atual (qty > 1) entra no lucro/margem e sai de semCusto', async () => {
+    // 2 combos vendidos a R$ 100 cada (receita 200); cada combo tem 1x p1 (custo 30) + 2x p2 (custo 10) => unitCost 50 => custo total 100 => lucro 100, margem 50%
+    const prisma = buildPrisma([
+      {
+        ...baseOrder,
+        id: 'o1',
+        totalOrder: 200,
+        items: [
+          item({
+            id: 'i1',
+            isCombo: true,
+            comboId: 'c1',
+            productName: 'BLVK + Xros',
+            price: 100,
+            quantity: 2,
+            combo: {
+              name: 'BLVK + Xros',
+              imageUrl: null,
+              categoryId: 'cat1',
+              category: { title: 'Combos' },
+              items: [
+                { productId: 'p1', quantity: 1, product: { costPrice: 30 } },
+                { productId: 'p2', quantity: 2, product: { costPrice: 10 } },
+              ],
+            },
+            comboSnapshot: {
+              items: [
+                { productId: 'p1', productCostPrice: 0, quantity: 1 },
+                { productId: 'p2', productCostPrice: 0, quantity: 2 },
+              ],
+            },
+          }),
+        ],
+      },
+    ]);
+
+    const res = await new GetDashboardStatsUseCase(prisma).execute({
+      storeId: 's1',
+    });
+    expect(res.stats.custoProdutosVendidos).toBe(100);
+    expect(res.stats.lucroBruto).toBe(100);
+    expect(res.stats.margemBruta).toBe(50);
+    expect(res.semCusto.count).toBe(0);
+    expect(res.semCusto.produtos).toEqual([]);
+    expect(res.bestSellers[0]).toMatchObject({
+      id: 'c1',
+      title: 'BLVK + Xros',
+      lucro: 100,
+      margem: 50,
+      semCusto: false,
+    });
+  });
+
+  it('combo com algum componente sem custo fica fora do lucro/margem e aparece em semCusto', async () => {
+    const prisma = buildPrisma([
+      {
+        ...baseOrder,
+        id: 'o1',
+        totalOrder: 111.2,
+        items: [
+          item({
+            id: 'i1',
+            isCombo: true,
+            comboId: 'c1',
+            productName: 'BLVK + Xros',
+            price: 111.2,
+            quantity: 1,
+            combo: {
+              name: 'BLVK + Xros',
+              imageUrl: null,
+              categoryId: 'cat1',
+              category: { title: 'Combos' },
+              items: [
+                { productId: 'p1', quantity: 1, product: { costPrice: 40 } },
+                { productId: 'p2', quantity: 1, product: { costPrice: null } },
+              ],
+            },
+            comboSnapshot: {
+              items: [
+                { productId: 'p1', productCostPrice: 0, quantity: 1 },
+                { productId: 'p2', productCostPrice: 0, quantity: 1 },
+              ],
+            },
+          }),
+        ],
+      },
+    ]);
+
+    const res = await new GetDashboardStatsUseCase(prisma).execute({
+      storeId: 's1',
+    });
+    expect(res.stats.custoProdutosVendidos).toBe(0);
+    expect(res.stats.lucroBruto).toBe(0);
+    expect(res.stats.margemBruta).toBeNull();
+    expect(res.semCusto.count).toBe(1);
+    expect(res.semCusto.receitaLiquida).toBe(111.2);
+    expect(res.semCusto.produtos).toEqual([{ id: 'c1', title: 'BLVK + Xros' }]);
+    expect(res.bestSellers[0]).toMatchObject({
+      id: 'c1',
+      lucro: null,
+      margem: null,
+      semCusto: true,
+    });
+  });
+});
