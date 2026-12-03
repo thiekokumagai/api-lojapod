@@ -10,7 +10,8 @@ import { compareRefreshToken, hashRefreshToken } from './refresh-token-hash';
  * um token em carência só SUBSTITUI a sessão atual (a anterior também entra em carência). Assim, quem
  * repete um token recém-rotacionado nunca cria uma sessão permanente a mais.
  */
-export const MAX_REFRESH_SESSIONS = 10;
+// Uma conta de loja costuma rodar em vários aparelhos (PC, celular, funcionários); com 10 o login novo derrubava o aparelho menos usado.
+export const MAX_REFRESH_SESSIONS = 20;
 export const REFRESH_ROTATION_GRACE_MS = 15_000;
 
 type Entry = {
