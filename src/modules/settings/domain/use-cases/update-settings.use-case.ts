@@ -1,9 +1,14 @@
-import { Injectable, ConflictException } from '@nestjs/common';
+import { Injectable, ConflictException, BadRequestException } from '@nestjs/common';
 import {
   BusinessType,
   StoreSettings,
 } from '../entities/store-settings.entity';
 import { ISettingsRepository } from '../repositories/isettings.repository';
+import {
+  InvalidSeasonalThemeError,
+  normalizeSeasonalTheme,
+  SeasonalThemeConfig,
+} from '../utils/seasonal-theme';
 
 export interface UpdateSettingsInput {
   storeName?: string;
@@ -59,6 +64,8 @@ export interface UpdateSettingsInput {
   primaryColor?: string | null;
   secondaryColor?: string | null;
   priceColor?: string | null;
+  /** Tema sazonal (decoração). `null` apaga; ausente mantém o salvo. */
+  seasonalTheme?: unknown;
   defaultProductSort?: string | null;
   vendizapAuthId?: string | null;
   vendizapAuthSecret?: string | null;
@@ -89,6 +96,16 @@ export class UpdateSettingsUseCase {
   constructor(private readonly settingsRepository: ISettingsRepository) {}
 
   async execute(input: UpdateSettingsInput): Promise<StoreSettings> {
+    let seasonalTheme: SeasonalThemeConfig | null | undefined;
+    if (input.seasonalTheme !== undefined) {
+      try {
+        seasonalTheme = normalizeSeasonalTheme(input.seasonalTheme);
+      } catch (err) {
+        if (err instanceof InvalidSeasonalThemeError) throw new BadRequestException(err.message);
+        throw err;
+      }
+    }
+
     const existing = await this.settingsRepository.get();
 
     const currentBusinessType: BusinessType = existing?.businessType ?? 'POD';
@@ -324,6 +341,10 @@ export class UpdateSettingsUseCase {
         input.priceColor !== undefined
           ? input.priceColor
           : (base as any).priceColor,
+      seasonalTheme:
+        seasonalTheme !== undefined
+          ? seasonalTheme
+          : ((base as any).seasonalTheme ?? null),
       defaultProductSort:
         input.defaultProductSort !== undefined
           ? input.defaultProductSort

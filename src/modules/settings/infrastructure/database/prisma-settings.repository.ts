@@ -1,4 +1,5 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../../../prisma/prisma.service';
 import { StoreSettings } from '../../domain/entities/store-settings.entity';
 import {
@@ -85,6 +86,10 @@ export class PrismaSettingsRepository implements ISettingsRepository {
       primaryColor: settings.primaryColor ?? '#dc2626',
       secondaryColor: settings.secondaryColor ?? '#18181b',
       priceColor: settings.priceColor ?? '#16a34a',
+      // Json? no Prisma: null precisa ser DbNull para apagar a coluna
+      seasonalTheme: settings.seasonalTheme
+        ? (settings.seasonalTheme as unknown as Prisma.InputJsonObject)
+        : Prisma.DbNull,
       defaultProductSort: settings.defaultProductSort ?? 'newest',
       logoUrl: settings.logoUrl,
       whiteLogoUrl: settings.whiteLogoUrl,

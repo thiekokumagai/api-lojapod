@@ -1,5 +1,87 @@
-import { IsString, IsOptional, IsBoolean, IsArray, IsIn } from 'class-validator';
+import {
+  IsString,
+  IsOptional,
+  IsBoolean,
+  IsArray,
+  IsIn,
+  IsISO8601,
+  MaxLength,
+  ValidateNested,
+} from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
+import {
+  HAT_CORNERS,
+  HAT_SIZES,
+  OPENING_EFFECTS,
+  SEASONAL_BANNER_MAX_LENGTH,
+  SEASONAL_THEME_IDS,
+} from '../../domain/utils/seasonal-theme';
+
+export class SeasonalDecorationsDto {
+  @ApiProperty({ example: true, required: false })
+  @IsBoolean()
+  @IsOptional()
+  logoHat?: boolean;
+
+  @ApiProperty({ example: 'right', enum: HAT_CORNERS, required: false })
+  @IsIn([...HAT_CORNERS])
+  @IsOptional()
+  hatCorner?: (typeof HAT_CORNERS)[number];
+
+  @ApiProperty({ example: 'md', enum: HAT_SIZES, required: false })
+  @IsIn([...HAT_SIZES])
+  @IsOptional()
+  hatSize?: (typeof HAT_SIZES)[number];
+
+  @ApiProperty({ example: '🎄 Pedidos até 23/12 chegam antes do Natal', required: false })
+  @IsString()
+  @MaxLength(SEASONAL_BANNER_MAX_LENGTH)
+  @IsOptional()
+  bannerText?: string | null;
+
+  @ApiProperty({ example: 'giftOpen', enum: OPENING_EFFECTS, required: false })
+  @IsIn([...OPENING_EFFECTS])
+  @IsOptional()
+  openingEffect?: (typeof OPENING_EFFECTS)[number];
+
+  @ApiProperty({ example: true, required: false })
+  @IsBoolean()
+  @IsOptional()
+  snow?: boolean;
+
+  @ApiProperty({ example: true, required: false })
+  @IsBoolean()
+  @IsOptional()
+  lights?: boolean;
+}
+
+/** Tema sazonal (decoração da loja, ex.: Natal). Não confundir com o templateId (layout). */
+export class SeasonalThemeDto {
+  @ApiProperty({ example: 'christmas', enum: SEASONAL_THEME_IDS })
+  @IsIn([...SEASONAL_THEME_IDS])
+  themeId: (typeof SEASONAL_THEME_IDS)[number];
+
+  @ApiProperty({ example: true })
+  @IsBoolean()
+  enabled: boolean;
+
+  @ApiProperty({ example: '2026-12-01T03:00:00.000Z', required: false })
+  @IsISO8601()
+  @IsOptional()
+  startsAt?: string | null;
+
+  @ApiProperty({ example: '2026-12-26T02:59:59.999Z', required: false })
+  @IsISO8601()
+  @IsOptional()
+  endsAt?: string | null;
+
+  @ApiProperty({ type: SeasonalDecorationsDto, required: false })
+  @ValidateNested()
+  @Type(() => SeasonalDecorationsDto)
+  @IsOptional()
+  decorations?: SeasonalDecorationsDto;
+}
 
 export class UpdateSettingsDto {
   @ApiProperty({ example: 'Podi Pedir', required: false })
@@ -26,6 +108,12 @@ export class UpdateSettingsDto {
   @IsString()
   @IsOptional()
   priceColor?: string | null;
+
+  @ApiProperty({ type: SeasonalThemeDto, required: false, nullable: true })
+  @ValidateNested()
+  @Type(() => SeasonalThemeDto)
+  @IsOptional()
+  seasonalTheme?: SeasonalThemeDto | null;
 
   @ApiProperty({ example: 'newest', required: false })
   @IsString()
