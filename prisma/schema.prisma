@@ -400,6 +400,8 @@ model StoreSettings {
   primaryColor                  String?  @default("#dc2626")
   secondaryColor                String?  @default("#18181b")
   priceColor                    String?  @default("#16a34a")
+  /// Tema sazonal (decoração, ex.: Natal): { themeId, enabled, startsAt?, endsAt?, decorations }. Não é o templateId.
+  seasonalTheme                 Json?
   defaultProductSort            String?  @default("newest")
   autoHideOutOfStock            Boolean  @default(true)
   enableStockAlertNotification  Boolean  @default(true)

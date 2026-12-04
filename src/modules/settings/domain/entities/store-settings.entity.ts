@@ -6,6 +6,8 @@ export interface PaymentRule {
   maxInstallments?: number;
 }
 
+import type { SeasonalThemeConfig } from '../utils/seasonal-theme';
+
 export type BusinessType = 'POD' | 'FOOD' | 'ACAI';
 
 export interface StoreSettings {
@@ -16,6 +18,8 @@ export interface StoreSettings {
   primaryColor?: string | null;
   secondaryColor?: string | null;
   priceColor?: string | null;
+  /** Tema sazonal (decoração, ex.: Natal). Não é o templateId. */
+  seasonalTheme?: SeasonalThemeConfig | null;
   defaultProductSort?: string | null;
   logoUrl: string | null;
   whiteLogoUrl: string | null;

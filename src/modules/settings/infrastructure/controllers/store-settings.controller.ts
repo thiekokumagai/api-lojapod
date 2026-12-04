@@ -7,6 +7,7 @@ import { TenantContextService } from '../../../tenant/tenant-context.service';
 import { Public } from '../../../auth/infrastructure/decorators/public.decorator';
 import { getTimezoneFromCepOrState } from '../../../../common/utils/date.utils';
 import { toPublicMercadoPago } from '../../../payments/domain/utils/mercadopago-config';
+import { resolveActiveSeasonalTheme } from '../../domain/utils/seasonal-theme';
 
 /**
  * Caminho do ícone de 512 a partir do de 192 salvo em faviconUrl. Troca só o nome do arquivo
@@ -72,6 +73,10 @@ export class StoreSettingsController {
         : {}),
       vendizapAuthSecret: undefined,
       paymentGateways: publicGateways,
+      // Tema sazonal: a vitrine recebe só o que está valendo agora (ligado e dentro das datas), calculado
+      // aqui para não depender do relógio do celular. A configuração bruta (agenda) fica no admin.
+      seasonalTheme: undefined,
+      activeSeasonalTheme: resolveActiveSeasonalTheme(settings.seasonalTheme),
     };
   }
 
