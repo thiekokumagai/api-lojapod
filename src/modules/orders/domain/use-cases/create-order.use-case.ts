@@ -17,6 +17,7 @@ import { ISettingsRepository } from '../../../settings/domain/repositories/isett
 import type { StoreSettings } from '../../../settings/domain/entities/store-settings.entity';
 import { pixTerminalPaymentType } from '../utils/pix-terminal';
 import { applyWeightedItem, takeWeightInput } from '../utils/weighted-item';
+import { shouldTrackStock } from '../../../products/domain/utils/stock-tracking';
 import {
   resetNonProductCustomization,
   resolveCustomizedAllowedPrices,
@@ -97,6 +98,8 @@ export class CreateOrderUseCase {
       } catch (err) {
         // Mantém o padrão (apenas Pix)
       }
+      // Controle de estoque: padrão da loja + exceção por produto (sem configuração = controla)
+      const storeTrackStockDefault = storeSettings?.trackStockDefault;
       const orderPaymentMethod = String(
         (data as any).paymentMethod || '',
       ).toLowerCase();
@@ -228,13 +231,16 @@ export class CreateOrderUseCase {
 
               let resolvedProductItemId = ci.productItemId;
               let resolvedVariation = ci.variation;
+              // Componente sem controle de estoque não trava o combo (a variação continua obrigatória)
+              const tracked = shouldTrackStock(p, storeTrackStockDefault);
+              const required = ci.quantity * item.quantity;
 
               if (resolvedProductItemId) {
                 // Variação fixa cadastrada no combo
                 const pi = p.items?.find(
                   (itm: any) => itm.id === resolvedProductItemId,
                 );
-                if (!pi || (pi.stock ?? 0) < ci.quantity * item.quantity) {
+                if (!pi || (tracked && (pi.stock ?? 0) < required)) {
                   throw new BadRequestException(
                     `Estoque insuficiente para a opção "${ci.variation || 'padrão'}" do produto "${p.title}" no combo "${comboRecord.name}".`,
                   );
@@ -265,7 +271,7 @@ export class CreateOrderUseCase {
                 }
 
                 const label = comboVariationLabel(matchedItem);
-                if ((matchedItem.stock ?? 0) < ci.quantity * item.quantity) {
+                if (tracked && (matchedItem.stock ?? 0) < required) {
                   throw new BadRequestException(
                     `A variação "${label}" do produto "${p.title}" não possui estoque suficiente para o combo.`,
                   );
@@ -279,7 +285,7 @@ export class CreateOrderUseCase {
                   (sum: number, itm: any) => sum + (itm.stock ?? 0),
                   0,
                 );
-                if (totalStock < ci.quantity * item.quantity) {
+                if (tracked && totalStock < required) {
                   throw new BadRequestException(
                     `Estoque insuficiente para o produto "${p.title}" do combo "${comboRecord.name}".`,
                   );
@@ -472,7 +478,10 @@ export class CreateOrderUseCase {
 
             if (resolvedPi) {
               item.productItemId = resolvedPi.id;
-              if (!soldByWeight && resolvedPi.stock < (item.quantity || 1)) {
+              if (
+                shouldTrackStock(prod, storeTrackStockDefault) &&
+                resolvedPi.stock < (item.quantity || 1)
+              ) {
                 throw new BadRequestException(
                   `Estoque insuficiente para "${prod.title}${item.variation ? ' - ' + item.variation : ''}". Disponível: ${resolvedPi.stock}, Solicitado: ${item.quantity}`,
                 );
@@ -1113,8 +1122,10 @@ export class CreateOrderUseCase {
             include: { items: true },
           });
 
-          // Vendido por peso não tem estoque em unidades: não gera alerta de "esgotou"
-          if (!product || product.isSoldByWeight) continue;
+          // Sem controle de estoque (inclui vendido por peso): não gera alerta de "esgotou"
+          if (!product || !shouldTrackStock(product, storeTrackStockDefault)) {
+            continue;
+          }
 
           const totalStock = product.items.reduce(
             (acc, item) => acc + item.stock,

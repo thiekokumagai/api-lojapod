@@ -5,6 +5,7 @@ import { PaymentsController } from '../../modules/payments/infrastructure/contro
 import { PaymentsService } from '../../modules/payments/domain/services/payments.service';
 import { MercadoPagoService } from '../../modules/payments/domain/services/mercadopago.service';
 import { TenantContextService } from '../../modules/tenant/tenant-context.service';
+import { PrismaService } from '../../../prisma/prisma.service';
 import { JwtAuthGuard } from '../../modules/auth/infrastructure/guards/jwt-auth.guard';
 import { DomainExceptionsFilter } from '../filters/domain-exceptions.filter';
 import { resetRateLimits } from './rate-limit.guard';
@@ -31,6 +32,17 @@ describe('limite de tentativas por HTTP (D)', () => {
         {
           provide: TenantContextService,
           useValue: { getStoreId: () => 'store-1' },
+        },
+        // Link do pedido (24h): pedido recém-criado, link ativo
+        {
+          provide: PrismaService,
+          useValue: {
+            order: {
+              findFirst: jest
+                .fn()
+                .mockResolvedValue({ createdAt: new Date(), orderNumber: 1 }),
+            },
+          },
         },
       ],
     })

@@ -3,10 +3,14 @@ export interface ComboAvailabilityProductItem {
   stock: number | null;
 }
 
+import { shouldTrackStock } from '../../products/domain/utils/stock-tracking';
+
 export interface ComboAvailabilityProduct {
   id: string;
   isVisible: boolean;
   deletedAt: Date | null;
+  trackStock?: boolean | null;
+  isSoldByWeight?: boolean | null;
   items?: ComboAvailabilityProductItem[];
 }
 
@@ -30,8 +34,11 @@ export interface ComboOutOfStockTx {
   storeSettings: {
     findFirst(args: {
       where: { storeId: string };
-      select: { autoHideOutOfStock: true };
-    }): Promise<{ autoHideOutOfStock: boolean | null } | null>;
+      select: { autoHideOutOfStock: true; trackStockDefault: true };
+    }): Promise<{
+      autoHideOutOfStock: boolean | null;
+      trackStockDefault?: boolean | null;
+    } | null>;
   };
   combo: {
     findMany(args: {
@@ -58,8 +65,12 @@ export interface ComboOutOfStockTx {
  * - atingiu o limite próprio de vendas (maxTotalSales), OU
  * - algum componente está invisível/deletado, sem estoque suficiente na variação
  *   vinculada (productItemId) ou sem nenhuma variação elegível com estoque >= quantity.
+ * Componente sem controle de estoque (padrão da loja ou exceção do produto) só conta pela visibilidade.
  */
-export function isComboOutOfStock(combo: ComboAvailabilitySnapshot): boolean {
+export function isComboOutOfStock(
+  combo: ComboAvailabilitySnapshot,
+  trackStockDefault: boolean | null = true,
+): boolean {
   if (
     combo.maxTotalSales !== null &&
     combo.maxTotalSales !== undefined &&
@@ -77,6 +88,15 @@ export function isComboOutOfStock(combo: ComboAvailabilitySnapshot): boolean {
     }
 
     const productItems = prod.items ?? [];
+
+    if (!shouldTrackStock(prod, trackStockDefault)) {
+      // Sem controle: basta a variação existir (a fixa do combo ou ao menos uma do produto)
+      const exists = item.productItemId
+        ? productItems.some((pi) => pi.id === item.productItemId)
+        : productItems.length > 0;
+      if (!exists) return true;
+      continue;
+    }
 
     if (item.productItemId) {
       const targetItem = productItems.find(
@@ -129,7 +149,7 @@ export async function syncAffectedCombosAfterSale(
 
   const settings = await tx.storeSettings.findFirst({
     where: { storeId },
-    select: { autoHideOutOfStock: true },
+    select: { autoHideOutOfStock: true, trackStockDefault: true },
   });
 
   if (settings && settings.autoHideOutOfStock === false) {
@@ -166,7 +186,9 @@ export async function syncAffectedCombosAfterSale(
   }
 
   const comboIdsToDeactivate = candidateCombos
-    .filter((combo) => isComboOutOfStock(combo))
+    .filter((combo) =>
+      isComboOutOfStock(combo, settings?.trackStockDefault ?? true),
+    )
     .map((combo) => combo.id);
 
   if (comboIdsToDeactivate.length === 0) {

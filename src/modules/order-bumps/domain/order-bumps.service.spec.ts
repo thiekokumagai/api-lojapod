@@ -92,7 +92,11 @@ describe('OrderBumpsService — múltiplos produtos de gatilho (regra OU)', () =
       ),
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
     };
-    const prisma = { product, orderBump };
+    const prisma = {
+      product,
+      orderBump,
+      storeSettings: { findFirst: jest.fn().mockResolvedValue(null) },
+    };
     const tenant = { getStoreId: jest.fn().mockReturnValue(storeId) };
     return {
       service: new OrderBumpsService(prisma as never, tenant as never),
@@ -189,6 +193,7 @@ describe('OrderBumpsService — múltiplos produtos de gatilho (regra OU)', () =
   describe('múltiplas categorias de gatilho (triggerCategoryIds — regra OU)', () => {
     function createService() {
       const prisma: any = {
+        storeSettings: { findFirst: jest.fn().mockResolvedValue(null) },
         product: {
           findFirst: jest.fn().mockResolvedValue({ id: 'sug-1', storeId: 'store-1' }),
           findMany: jest.fn().mockResolvedValue([]),

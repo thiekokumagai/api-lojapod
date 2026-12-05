@@ -102,6 +102,21 @@ export class ProductResponseDto {
   @ApiProperty({ required: false, nullable: true })
   isVisible?: boolean;
 
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    description:
+      'Exceção do produto: null segue a loja, true controla, false não controla',
+  })
+  trackStock?: boolean | null;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'Controle de estoque efetivo (padrão da loja + exceção do produto). false = vende sem limite e não baixa estoque',
+  })
+  stockTracked?: boolean;
+
   @ApiProperty({ required: false, default: 5 })
   minStock?: number;
 

@@ -3,6 +3,10 @@ import { PrismaService } from '../../../../../prisma/prisma.service';
 import { TenantContextService } from '../../../tenant/tenant-context.service';
 import { ICombosRepository, ComboFilters } from '../../domain/repositories/icombos.repository';
 import { Combo, ComboItemEntity } from '../../domain/entities/combo.entity';
+import {
+  UNLIMITED_STOCK,
+  shouldTrackStock,
+} from '../../../products/domain/utils/stock-tracking';
 
 @Injectable()
 export class PrismaCombosRepository implements ICombosRepository {
@@ -64,7 +68,19 @@ export class PrismaCombosRepository implements ICombosRepository {
     },
   };
 
-  private mapToEntity(record: any): Combo {
+  /** Padrão de controle de estoque da loja (sem configuração = controla). */
+  private async getTrackStockDefault(
+    storeId: string | null | undefined,
+  ): Promise<boolean> {
+    if (!storeId) return true;
+    const settings = await this.prisma.storeSettings.findFirst({
+      where: { storeId },
+      select: { trackStockDefault: true },
+    });
+    return settings?.trackStockDefault !== false;
+  }
+
+  private mapToEntity(record: any, trackStockDefault = true): Combo {
     let originalPrice = 0;
     let minComboStock = 999999;
 
@@ -77,8 +93,12 @@ export class PrismaCombosRepository implements ICombosRepository {
       originalPrice += productPrice * ci.quantity;
 
       // Calcular estoque disponível para este item específico
+      // (componente sem controle de estoque não limita o combo)
+      const stockTracked = shouldTrackStock(p, trackStockDefault);
       let itemStock = 0;
-      if (pi) {
+      if (!stockTracked) {
+        itemStock = UNLIMITED_STOCK;
+      } else if (pi) {
         itemStock = pi.stock ?? 0;
       } else if (p && p.items && p.items.length > 0) {
         // Se não tiver productItemId específico, pega a soma de estoque das variações
@@ -108,7 +128,8 @@ export class PrismaCombosRepository implements ICombosRepository {
         productCostPrice: p?.costPrice ? Number(p.costPrice) : 0,
         productImage: mainImg,
         currentStock: itemStock,
-        product: p,
+        // stockTracked: controle efetivo (loja + exceção do produto); a loja não limita o carrinho sem ele
+        product: p ? { ...p, stockTracked } : p,
       };
     });
 
@@ -206,6 +227,7 @@ export class PrismaCombosRepository implements ICombosRepository {
 
     // Se o combo estiver sendo ativado, valida disponibilidade de todos os produtos e variações
     if (isActive) {
+      const trackStockDefault = await this.getTrackStockDefault(storeId);
       for (const item of items) {
         const prod = products.find((p) => p.id === item.productId);
         if (!prod || prod.isVisible === false) {
@@ -213,6 +235,9 @@ export class PrismaCombosRepository implements ICombosRepository {
             `O produto "${prod?.title || item.productId}" está desativado. Não é possível ativar o combo.`,
           );
         }
+
+        // Sem controle de estoque: não exige saldo (a variação já foi validada acima)
+        if (!shouldTrackStock(prod, trackStockDefault)) continue;
 
         if (item.productItemId) {
           const pi = prod.items.find((pItem) => pItem.id === item.productItemId);
@@ -272,7 +297,7 @@ export class PrismaCombosRepository implements ICombosRepository {
       include: PrismaCombosRepository.COMBO_INCLUDE,
     });
 
-    return this.mapToEntity(record);
+    return this.mapToEntity(record, await this.getTrackStockDefault(storeId));
   }
 
   async update(
@@ -344,7 +369,10 @@ export class PrismaCombosRepository implements ICombosRepository {
       },
     );
 
-    return this.mapToEntity(updated);
+    return this.mapToEntity(
+      updated,
+      await this.getTrackStockDefault(existing.storeId),
+    );
   }
 
   async delete(id: string): Promise<void> {
@@ -373,7 +401,10 @@ export class PrismaCombosRepository implements ICombosRepository {
     if (!record) return null;
     if (storeId && record.storeId !== storeId) return null;
 
-    return this.mapToEntity(record);
+    return this.mapToEntity(
+      record,
+      await this.getTrackStockDefault(record.storeId),
+    );
   }
 
   async findMany(filters: ComboFilters): Promise<Combo[]> {
@@ -401,7 +432,8 @@ export class PrismaCombosRepository implements ICombosRepository {
       include: PrismaCombosRepository.COMBO_INCLUDE,
     });
 
-    return records.map((r) => this.mapToEntity(r));
+    const trackStockDefault = await this.getTrackStockDefault(storeId);
+    return records.map((r) => this.mapToEntity(r, trackStockDefault));
   }
 
   async findStoreCombos(): Promise<Combo[]> {
@@ -424,7 +456,8 @@ export class PrismaCombosRepository implements ICombosRepository {
     });
 
     // Mapeia e retorna os combos com estoque calculado (inclusive combos com stock 0 para permitir avise-me)
-    return records.map((r) => this.mapToEntity(r));
+    const trackStockDefault = await this.getTrackStockDefault(storeId);
+    return records.map((r) => this.mapToEntity(r, trackStockDefault));
   }
 
   async incrementTotalSold(id: string, quantity: number): Promise<void> {
@@ -467,16 +500,18 @@ export class PrismaCombosRepository implements ICombosRepository {
     for (const combo of affectedCombos) {
       let shouldDeactivate = false;
 
-      // Verifica configuração da loja para autoHideOutOfStock
+      // Verifica configuração da loja para autoHideOutOfStock e o padrão de controle de estoque
       let autoHide = true;
+      let trackStockDefault = true;
       if (combo.storeId) {
         const settings = await this.prisma.storeSettings.findFirst({
           where: { storeId: combo.storeId },
-          select: { autoHideOutOfStock: true },
+          select: { autoHideOutOfStock: true, trackStockDefault: true },
         });
         if (settings && settings.autoHideOutOfStock === false) {
           autoHide = false;
         }
+        trackStockDefault = settings?.trackStockDefault !== false;
       }
 
       for (const item of combo.items) {
@@ -487,8 +522,8 @@ export class PrismaCombosRepository implements ICombosRepository {
           break;
         }
 
-        // Se autoHide estiver desabilitado, não desativa o combo apenas por falta de estoque
-        if (!autoHide) {
+        // Se autoHide estiver desabilitado ou o produto não controla estoque, não desativa o combo por falta de estoque
+        if (!autoHide || !shouldTrackStock(prod, trackStockDefault)) {
           continue;
         }
 

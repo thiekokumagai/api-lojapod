@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../../../../prisma/prisma.service';
+import { shouldTrackStock } from '../utils/stock-tracking';
 
 export interface ComputeStockIntelligenceOptions {
   storeId?: string;
@@ -102,6 +103,17 @@ export class ComputeStockIntelligenceUseCase {
       include: { items: true },
     });
 
+    // Padrão de controle de estoque por loja (o cálculo global passa por várias lojas)
+    const storeDefaults = new Map<string, boolean>();
+    const storeSettings = await this.prisma.storeSettings.findMany({
+      where: storeId ? { storeId } : {},
+      select: { storeId: true, trackStockDefault: true },
+    });
+    for (const s of storeSettings) {
+      if (s.storeId)
+        storeDefaults.set(s.storeId, s.trackStockDefault !== false);
+    }
+
     let criticalCount = 0;
     let outOfStockCount = 0;
     let stagnantCount = 0;
@@ -116,10 +128,17 @@ export class ComputeStockIntelligenceUseCase {
           const totalStock = prod.items.reduce((acc, item) => acc + item.stock, 0);
           const soldLast30 = last30dMap.get(prod.id) || 0;
           const soldPrev30 = prev30dMap.get(prod.id) || 0;
+          // Sem controle de estoque: guarda giro e crescimento, mas não há cobertura, alerta nem parado
+          const tracked = shouldTrackStock(
+            prod,
+            prod.storeId ? (storeDefaults.get(prod.storeId) ?? true) : true,
+          );
 
           const dailyRunRate = Number((soldLast30 / 30).toFixed(2));
           let coverageDays: number | null = null;
-          if (dailyRunRate > 0) {
+          if (!tracked) {
+            coverageDays = null;
+          } else if (dailyRunRate > 0) {
             coverageDays = Math.round(totalStock / dailyRunRate);
           } else if (totalStock === 0) {
             coverageDays = 0;
@@ -144,7 +163,9 @@ export class ComputeStockIntelligenceUseCase {
           const minStock = prod.minStock ?? Math.max(3, Math.ceil(dailyRunRate * 7));
           let stockAlertState = 'OK';
 
-          if (totalStock === 0) {
+          if (!tracked) {
+            stockAlertState = 'OK';
+          } else if (totalStock === 0) {
             stockAlertState = 'OUT_OF_STOCK';
             outOfStockCount++;
           } else if (coverageDays !== null && coverageDays <= 3) {
@@ -154,7 +175,7 @@ export class ComputeStockIntelligenceUseCase {
             stockAlertState = 'LOW_STOCK';
           }
 
-          if (daysWithoutSales >= 45 && totalStock > 0) {
+          if (tracked && daysWithoutSales >= 45 && totalStock > 0) {
             stagnantCount++;
             const cost = Number(prod.costPrice || 0);
             stagnantCapital += cost * totalStock;

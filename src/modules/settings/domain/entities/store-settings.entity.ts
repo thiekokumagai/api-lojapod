@@ -100,6 +100,8 @@ export interface StoreSettings {
 
   // Estoque e Disponibilidade
   autoHideOutOfStock?: boolean;
+  /** Padrão da loja para controle de estoque (Product.trackStock null segue este valor). */
+  trackStockDefault?: boolean;
   enableStockAlertNotification?: boolean;
   showVariationsOnCard?: boolean;
   searchFilters?: any;

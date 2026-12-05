@@ -5,6 +5,7 @@ import {
   ProductWithDetails,
 } from '../../domain/repositories/iproducts.repository';
 import { Prisma, Product, ProductImage } from '@prisma/client';
+import { shouldTrackStock } from '../../domain/utils/stock-tracking';
 
 @Injectable()
 export class PrismaProductsRepository implements IProductsRepository {
@@ -25,6 +26,7 @@ export class PrismaProductsRepository implements IProductsRepository {
     servesCount?: number | null;
     isSoldByWeight?: boolean;
     tareWeightGrams?: number | null;
+    trackStock?: boolean | null;
   }): Promise<Product> {
     return this.prisma.product.create({
       data: {
@@ -41,6 +43,7 @@ export class PrismaProductsRepository implements IProductsRepository {
         servesCount: data.servesCount !== undefined ? data.servesCount : null,
         isSoldByWeight: data.isSoldByWeight ?? false,
         tareWeightGrams: data.tareWeightGrams ?? null,
+        trackStock: data.trackStock ?? null,
         ...(data.createdAt ? { createdAt: new Date(data.createdAt) } : {}),
       },
     });
@@ -62,6 +65,7 @@ export class PrismaProductsRepository implements IProductsRepository {
     servesCount?: number | null;
     isSoldByWeight?: boolean;
     tareWeightGrams?: number | null;
+      trackStock?: boolean | null;
     },
   ): Promise<Product> {
     return this.prisma.product.update({
@@ -80,8 +84,59 @@ export class PrismaProductsRepository implements IProductsRepository {
         servesCount: data.servesCount !== undefined ? data.servesCount : undefined,
         isSoldByWeight: data.isSoldByWeight,
         tareWeightGrams: data.tareWeightGrams,
+        // undefined = não mexe; null = volta a seguir a loja
+        trackStock: data.trackStock,
       },
     });
+  }
+
+  /**
+   * Preenche stockTracked (controle efetivo) a partir do padrão da loja de cada produto.
+   * Uma consulta por loja; o catálogo costuma ter uma só.
+   */
+  private async withStockTracked<
+    T extends Pick<Product, 'storeId' | 'trackStock' | 'isSoldByWeight'>,
+  >(products: T[]): Promise<Array<T & { stockTracked: boolean }>> {
+    const storeIds = Array.from(
+      new Set(
+        products.map((p) => p.storeId).filter((id): id is string => !!id),
+      ),
+    );
+    const defaults = new Map<string, boolean>();
+    if (storeIds.length > 0) {
+      const settings = await this.prisma.storeSettings.findMany({
+        where: { storeId: { in: storeIds } },
+        select: { storeId: true, trackStockDefault: true },
+      });
+      for (const s of settings) {
+        if (s.storeId) defaults.set(s.storeId, s.trackStockDefault !== false);
+      }
+    }
+    return products.map((p) => ({
+      ...p,
+      stockTracked: shouldTrackStock(
+        p,
+        p.storeId ? (defaults.get(p.storeId) ?? true) : true,
+      ),
+    }));
+  }
+
+  /** Produto sem controle de estoque não é escondido automaticamente ao zerar. */
+  private async shouldAutoHideOnZero(
+    tx: Prisma.TransactionClient,
+    productId: string,
+  ): Promise<boolean> {
+    const product = await tx.product.findUnique({
+      where: { id: productId },
+      select: { storeId: true, trackStock: true, isSoldByWeight: true },
+    });
+    if (!product?.storeId) return shouldTrackStock(product, true);
+    const settings = await tx.storeSettings.findFirst({
+      where: { storeId: product.storeId },
+      select: { autoHideOutOfStock: true, trackStockDefault: true },
+    });
+    if (settings && settings.autoHideOutOfStock === false) return false;
+    return shouldTrackStock(product, settings?.trackStockDefault ?? true);
   }
 
   async findStoreBusinessType(storeId: string): Promise<string | null> {
@@ -152,7 +207,7 @@ export class PrismaProductsRepository implements IProductsRepository {
       },
     });
 
-    return products as ProductWithDetails[];
+    return this.withStockTracked(products);
   }
 
   async count(params: {
@@ -213,7 +268,7 @@ export class PrismaProductsRepository implements IProductsRepository {
   }
 
   async findById(id: string): Promise<ProductWithDetails | null> {
-    return this.prisma.product.findFirst({
+    const product = await this.prisma.product.findFirst({
       where: { id, deletedAt: null },
       include: {
         category: true,
@@ -244,6 +299,9 @@ export class PrismaProductsRepository implements IProductsRepository {
         },
       },
     });
+    if (!product) return null;
+    const [withTracking] = await this.withStockTracked([product]);
+    return withTracking;
   }
 
   async addImages(productId: string, urls: string[]): Promise<void> {
@@ -394,23 +452,8 @@ export class PrismaProductsRepository implements IProductsRepository {
       });
       const totalStock = allItems.reduce((acc, curr) => acc + curr.stock, 0);
 
-      const product = await tx.product.findUnique({
-        where: { id: productId },
-        select: { storeId: true, isVisible: true },
-      });
-
       if (totalStock <= 0) {
-        let autoHide = true;
-        if (product?.storeId) {
-          const settings = await tx.storeSettings.findFirst({
-            where: { storeId: product.storeId },
-            select: { autoHideOutOfStock: true },
-          });
-          if (settings && settings.autoHideOutOfStock === false) {
-            autoHide = false;
-          }
-        }
-        if (autoHide) {
+        if (await this.shouldAutoHideOnZero(tx, productId)) {
           await tx.product.update({
             where: { id: productId },
             data: { isVisible: false },
@@ -450,22 +493,7 @@ export class PrismaProductsRepository implements IProductsRepository {
       }
 
       if (stock <= 0) {
-        const product = await tx.product.findUnique({
-          where: { id: productId },
-          select: { storeId: true, isVisible: true },
-        });
-
-        let autoHide = true;
-        if (product?.storeId) {
-          const settings = await tx.storeSettings.findFirst({
-            where: { storeId: product.storeId },
-            select: { autoHideOutOfStock: true },
-          });
-          if (settings && settings.autoHideOutOfStock === false) {
-            autoHide = false;
-          }
-        }
-        if (autoHide) {
+        if (await this.shouldAutoHideOnZero(tx, productId)) {
           await tx.product.update({
             where: { id: productId },
             data: { isVisible: false },
@@ -553,23 +581,8 @@ export class PrismaProductsRepository implements IProductsRepository {
       });
       const totalStock = allItems.reduce((acc, curr) => acc + curr.stock, 0);
 
-      const product = await tx.product.findUnique({
-        where: { id: item.productId },
-        select: { storeId: true, isVisible: true },
-      });
-
       if (totalStock <= 0) {
-        let autoHide = true;
-        if (product?.storeId) {
-          const settings = await tx.storeSettings.findFirst({
-            where: { storeId: product.storeId },
-            select: { autoHideOutOfStock: true },
-          });
-          if (settings && settings.autoHideOutOfStock === false) {
-            autoHide = false;
-          }
-        }
-        if (autoHide) {
+        if (await this.shouldAutoHideOnZero(tx, item.productId)) {
           await tx.product.update({
             where: { id: item.productId },
             data: { isVisible: false },
@@ -711,6 +724,7 @@ export class PrismaProductsRepository implements IProductsRepository {
           price: original.price,
           promotionalPrice: original.promotionalPrice,
           costPrice: original.costPrice,
+          trackStock: original.trackStock,
         },
       });
 

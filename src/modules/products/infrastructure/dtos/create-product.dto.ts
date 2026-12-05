@@ -98,4 +98,14 @@ export class CreateProductDto {
   @Min(0)
   @Max(5000)
   tareWeightGrams?: number | null;
+
+  @ApiPropertyOptional({
+    example: null,
+    nullable: true,
+    description:
+      'Controle de estoque do produto: null segue o padrão da loja, true sempre controla, false não controla (vende sem travar nem baixar estoque).',
+  })
+  @IsOptional()
+  @IsBoolean()
+  trackStock?: boolean | null;
 }

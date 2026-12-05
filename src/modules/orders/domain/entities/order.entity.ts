@@ -41,6 +41,8 @@ export interface OrderItem {
   weightKg?: number | null;
   unitPricePerKg?: number | null;
   weightSource?: 'SCALE' | 'MANUAL' | null;
+  /** false quando a venda não baixou estoque (produto sem controle). Definido pelo repositório na gravação. */
+  stockTracked?: boolean;
   comboSelections?: Array<{
     productId: string;
     productItemId?: string;

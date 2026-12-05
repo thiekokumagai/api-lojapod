@@ -40,3 +40,28 @@ describe('CreateProductDto / UpdateProductDto — servesCount', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 });
+
+describe('CreateProductDto / UpdateProductDto — trackStock', () => {
+  it.each([true, false, null])(
+    'aceita trackStock %s (null volta a seguir a loja)',
+    async (val) => {
+      const dto = (await pipe.transform(
+        { trackStock: val },
+        { type: 'body', metatype: UpdateProductDto },
+      )) as UpdateProductDto;
+      expect(dto.trackStock).toBe(val);
+    },
+  );
+
+  it.each(['false', 0, 'sim'])(
+    'recusa trackStock inválido (%s)',
+    async (val) => {
+      await expect(
+        pipe.transform(
+          { ...baseProduct, trackStock: val },
+          { type: 'body', metatype: CreateProductDto },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    },
+  );
+});

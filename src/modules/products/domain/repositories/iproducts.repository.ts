@@ -5,6 +5,8 @@ export type ProductWithDetails = Product & {
   images?: any;
   variations?: any;
   items?: any;
+  /** Controle de estoque efetivo (padrão da loja + exceção do produto; vendido por peso = false). */
+  stockTracked?: boolean;
 };
 
 export abstract class IProductsRepository {
@@ -23,6 +25,8 @@ export abstract class IProductsRepository {
     servesCount?: number | null;
     isSoldByWeight?: boolean;
     tareWeightGrams?: number | null;
+    /** null = segue a loja; true = controla; false = não controla. */
+    trackStock?: boolean | null;
   }): Promise<Product>;
 
   abstract update(
@@ -41,6 +45,8 @@ export abstract class IProductsRepository {
     servesCount?: number | null;
     isSoldByWeight?: boolean;
     tareWeightGrams?: number | null;
+      /** null = segue a loja; true = controla; false = não controla. */
+      trackStock?: boolean | null;
     },
   ): Promise<Product>;
 

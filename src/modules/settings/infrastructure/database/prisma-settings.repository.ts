@@ -159,6 +159,7 @@ export class PrismaSettingsRepository implements ISettingsRepository {
       uberDirectDispatchDelayMinutes:
         settings.uberDirectDispatchDelayMinutes ?? 0,
       autoHideOutOfStock: settings.autoHideOutOfStock ?? true,
+      trackStockDefault: settings.trackStockDefault ?? true,
       enableStockAlertNotification:
         settings.enableStockAlertNotification ?? true,
       showVariationsOnCard: settings.showVariationsOnCard ?? true,

@@ -24,7 +24,12 @@ function makeTx(orderItems: Record<string, unknown>[] = []) {
       create: jest.fn().mockResolvedValue({ id: 'sm1' }),
       updateMany: jest.fn(),
     },
-    product: { update: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
+    product: {
+      update: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
+      // Controle de estoque: sem exceção no produto, segue a loja (padrão: controla)
+      findUnique: jest.fn().mockResolvedValue(null),
+    },
     storeSettings: { findFirst: jest.fn().mockResolvedValue(null) },
     customer: {
       findFirst: jest.fn().mockResolvedValue(null),

@@ -434,6 +434,16 @@ export class UpdateSettingsDto {
   @IsOptional()
   autoHideOutOfStock?: boolean;
 
+  @ApiProperty({
+    example: true,
+    required: false,
+    description:
+      'Padrão da loja para controle de estoque. Cada produto pode seguir, sempre controlar ou não controlar.',
+  })
+  @IsBoolean()
+  @IsOptional()
+  trackStockDefault?: boolean;
+
   @ApiProperty({ example: true, required: false })
   @IsBoolean()
   @IsOptional()

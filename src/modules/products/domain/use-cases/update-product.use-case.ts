@@ -37,6 +37,8 @@ export class UpdateProductUseCase {
       servesCount?: number | null;
       isSoldByWeight?: boolean;
       tareWeightGrams?: number | null;
+      /** null = segue a loja; true = controla; false = não controla. */
+      trackStock?: boolean | null;
     },
   ) {
     const existing = await this.productsRepository.findById(id);
@@ -77,6 +79,7 @@ export class UpdateProductUseCase {
       servesCount: dto.servesCount,
       isSoldByWeight: dto.isSoldByWeight,
       tareWeightGrams: dto.tareWeightGrams,
+      trackStock: dto.trackStock,
     });
 
     // Se o produto foi desativado (isVisible: false), desativa combos que dependam dele

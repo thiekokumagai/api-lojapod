@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../../../prisma/prisma.service';
 import { ComputeStockIntelligenceUseCase } from '../../../products/domain/use-cases/compute-stock-intelligence.use-case';
+import { shouldTrackStock } from '../../../products/domain/utils/stock-tracking';
 
 export interface OpportunityCard {
   id: string;
@@ -93,6 +94,16 @@ export class GetStockOpportunitiesUseCase {
       },
     });
 
+    const storeDefaults = new Map<string, boolean>();
+    const storeSettings = await this.prisma.storeSettings.findMany({
+      where: storeId ? { storeId } : {},
+      select: { storeId: true, trackStockDefault: true },
+    });
+    for (const s of storeSettings) {
+      if (s.storeId)
+        storeDefaults.set(s.storeId, s.trackStockDefault !== false);
+    }
+
     let criticalCount = 0;
     let lowStockCount = 0;
     let outOfStockCount = 0;
@@ -126,7 +137,16 @@ export class GetStockOpportunitiesUseCase {
     const opportunities: OpportunityCard[] = [];
 
     for (const prod of products) {
-      const stock = prod.items.reduce((acc, item) => acc + item.stock, 0);
+      // Sem controle de estoque: fica fora dos indicadores de estoque (zerado, crítico, parado, totais)
+      const tracked = shouldTrackStock(
+        prod,
+        prod.storeId ? (storeDefaults.get(prod.storeId) ?? true) : true,
+      );
+      const stock = tracked
+        ? prod.items.reduce((acc, item) => acc + item.stock, 0)
+        : 0;
+      // Disponível para venda: com controle, precisa de saldo; sem controle, sempre
+      const hasStock = tracked ? stock > 0 : true;
       // Estoque mínimo: 7 dias de cobertura baseado na taxa de venda real (mínimo 3 unidades)      
       const cost = Number(prod.costPrice || 0);
       const price = Number(prod.price || 0);
@@ -137,7 +157,7 @@ export class GetStockOpportunitiesUseCase {
       const minStock = prod.minStock ?? Math.max(3, Math.ceil(dailyRunRate * 7));
       const growth = prod.growthPercentage ?? 0;
 
-      if (prod.isVisible) {
+      if (prod.isVisible && tracked) {
         totalStockQuantity += stock;
         totalStockCost += cost * stock;
       }
@@ -149,7 +169,9 @@ export class GetStockOpportunitiesUseCase {
       // Abaixo do mínimo = estoque abaixo do mínimo configurado (mas NÃO criticamente baixo)
       const isBelowMinStock = stock > 0 && stock <= minStock && !isCritical;
 
-      if (stock === 0) {
+      if (!tracked) {
+        // sem indicadores de estoque
+      } else if (stock === 0) {
         outOfStockCount++;
       } else if (isCritical) {
         criticalCount++;
@@ -188,7 +210,7 @@ export class GetStockOpportunitiesUseCase {
       const margin = price > 0 ? ((price - cost) / price) * 100 : 0;
 
       // 1. Oportunidade Ouro: Alta saída + Alta margem
-      if (dailyRunRate >= 0.5 && margin >= 35 && stock > 0) {
+      if (dailyRunRate >= 0.5 && margin >= 35 && hasStock) {
         opportunities.push({
           id: `gold-${prod.id}`,
           type: 'high_potential',
@@ -224,7 +246,7 @@ export class GetStockOpportunitiesUseCase {
         });
       }
       // 3. Queda de Vendas: Queda > 25%
-      else if (growth <= -25 && (dailyRunRate > 0 || stock > 0)) {
+      else if (growth <= -25 && (dailyRunRate > 0 || (tracked && stock > 0))) {
         opportunities.push({
           id: `trend-down-${prod.id}`,
           type: 'trending_down',
@@ -243,7 +265,7 @@ export class GetStockOpportunitiesUseCase {
       }
 
       // 4. Margem Baixa: Preço com margem < 15%
-      if (price > 0 && cost > 0 && margin < 15 && stock > 0) {
+      if (price > 0 && cost > 0 && margin < 15 && hasStock) {
         opportunities.push({
           id: `margin-${prod.id}`,
           type: 'low_margin',

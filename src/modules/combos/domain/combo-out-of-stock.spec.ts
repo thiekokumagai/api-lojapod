@@ -254,4 +254,57 @@ describe('combo-out-of-stock (autoHideOutOfStock para combos após venda)', () =
     expect(deactivated).toEqual(['combo-1']);
     expect(updateMany).toHaveBeenCalledTimes(1);
   });
+
+  describe('controle de estoque (padrão da loja + exceção do produto)', () => {
+    const zeroStockCombo = (trackStock: boolean | null, visible = true) =>
+      makeCombo({
+        items: [
+          {
+            productId: 'prod-1',
+            productItemId: 'pi-1',
+            quantity: 3,
+            product: {
+              id: 'prod-1',
+              isVisible: visible,
+              deletedAt: null,
+              trackStock,
+              items: [{ id: 'pi-1', stock: 0 }],
+            },
+          },
+        ],
+      });
+
+    it('componente sem controle (segue loja sem controle) não esgota o combo', () => {
+      expect(isComboOutOfStock(zeroStockCombo(null), false)).toBe(false);
+    });
+
+    it('componente marcado "não controlar" não esgota o combo numa loja que controla', () => {
+      expect(isComboOutOfStock(zeroStockCombo(false), true)).toBe(false);
+    });
+
+    it('componente marcado "controlar" esgota o combo numa loja sem controle', () => {
+      expect(isComboOutOfStock(zeroStockCombo(true), false)).toBe(true);
+    });
+
+    it('componente sem controle desativado à mão continua esgotando o combo', () => {
+      expect(isComboOutOfStock(zeroStockCombo(false, false), true)).toBe(true);
+    });
+
+    it('após a venda usa o padrão da loja lido da configuração', async () => {
+      const { tx, findFirst, updateMany } = createTxMock(true, [
+        zeroStockCombo(null),
+      ]);
+      findFirst.mockResolvedValue({
+        autoHideOutOfStock: true,
+        trackStockDefault: false,
+      });
+
+      const deactivated = await syncAffectedCombosAfterSale(tx, 'store-1', [
+        'prod-1',
+      ]);
+
+      expect(deactivated).toEqual([]);
+      expect(updateMany).not.toHaveBeenCalled();
+    });
+  });
 });

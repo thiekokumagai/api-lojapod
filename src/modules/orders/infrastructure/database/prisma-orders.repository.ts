@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { resolveCustomizationExtraCost } from '../../../dashboard/domain/utils/sales-profit.util';
 import { syncAffectedCombosAfterSale } from '../../../combos/domain/combo-out-of-stock';
 import { isWeighedItem } from '../../domain/utils/weighted-item';
+import { createStockTrackingResolver } from '../../../products/domain/utils/stock-tracking';
 import { PrismaService } from '../../../../../prisma/prisma.service';
 import { TenantContextService } from '../../../tenant/tenant-context.service';
 import {
@@ -180,6 +181,7 @@ export class PrismaOrdersRepository implements IOrdersRepository {
             unitPricePerKg:
               item.unitPricePerKg !== null && item.unitPricePerKg !== undefined ? Number(item.unitPricePerKg) : null,
             weightSource: item.weightSource ?? null,
+            stockTracked: item.stockTracked !== false,
             isOrderBump: item.isOrderBump || false,
             orderBumpId: item.orderBumpId || null,
           };
@@ -695,6 +697,7 @@ export class PrismaOrdersRepository implements IOrdersRepository {
         const createdStockMovementIds: string[] = [];
         const touchedProductIds = new Set<string>();
         const soldComboIds = new Set<string>();
+        const isTracked = createStockTrackingResolver(tx, order.storeId);
         if (order.items && order.items.length > 0) {
           for (const item of order.items) {
             if (item.isCombo || item.comboId) {
@@ -743,6 +746,13 @@ export class PrismaOrdersRepository implements IOrdersRepository {
                     `Componente "${component.productName || 'Componente'}" do combo não possui estoque/variação cadastrada.`,
                   );
                 }
+
+                // Sem controle de estoque: não trava nem baixa; o snapshot guarda isso para cancelar/editar
+                if (!(await isTracked(component.productId))) {
+                  component.stockTracked = false;
+                  continue;
+                }
+                delete component.stockTracked;
 
                 if (productItem.stock < requiredQuantity) {
                   throw new Error(
@@ -813,6 +823,7 @@ export class PrismaOrdersRepository implements IOrdersRepository {
               soldComboIds.add(comboRecord.id);
             } else {
               // Lógica padrão para produtos convencionais
+              item.stockTracked = true;
               if (!item.productId) {
                 throw new Error(
                   `Item productName ${item.productName} must be linked to a productId`,
@@ -834,6 +845,13 @@ export class PrismaOrdersRepository implements IOrdersRepository {
                 throw new Error(
                   `Estoque do produto ou variação de "${item.productName}" não cadastrado.`,
                 );
+              }
+
+              // Sem controle de estoque: vende sem travar nem baixar (o lojista desativa à mão quando acabar)
+              if (!(await isTracked(item.productId))) {
+                item.stockTracked = false;
+                item.productItemId = productItem.id;
+                continue;
               }
 
               if (productItem.stock < item.quantity) {
@@ -1108,6 +1126,7 @@ export class PrismaOrdersRepository implements IOrdersRepository {
                   customizationSnapshot:
                     item.customizationSnapshot || undefined,
                   ...weightColumns(item),
+                  stockTracked: item.stockTracked !== false,
                   isOrderBump: (item as any).isOrderBump || false,
                   orderBumpId: (item as any).orderBumpId || null,
                 })) ?? [],
@@ -1189,6 +1208,11 @@ export class PrismaOrdersRepository implements IOrdersRepository {
 
         if (!existingOrder) throw new Error(`Order with ID ${id} not found`);
 
+        const isTracked = createStockTrackingResolver(
+          tx,
+          existingOrder.storeId || order.storeId,
+        );
+
         // 1. Restaurar o estoque dos itens antigos
         for (const oldItem of existingOrder.items) {
           if (oldItem.isCombo || oldItem.comboId || oldItem.comboSnapshot) {
@@ -1196,6 +1220,8 @@ export class PrismaOrdersRepository implements IOrdersRepository {
             const components = snapshot?.items || [];
 
             for (const comp of components) {
+              // Componente sem controle de estoque na venda: não há o que devolver
+              if (comp.stockTracked === false) continue;
               const returnQuantity = (comp.quantity || 1) * oldItem.quantity;
               let productItem: any;
               if (comp.productItemId) {
@@ -1243,7 +1269,11 @@ export class PrismaOrdersRepository implements IOrdersRepository {
                 });
               } catch (err) {}
             }
-          } else if (oldItem.productId && !isWeighedItem(oldItem)) {
+          } else if (
+            oldItem.productId &&
+            !isWeighedItem(oldItem) &&
+            oldItem.stockTracked !== false
+          ) {
             const productItem = await this.findProductItem(
               tx,
               oldItem.productId,
@@ -1329,6 +1359,13 @@ export class PrismaOrdersRepository implements IOrdersRepository {
                   );
                 }
 
+                // Recalcula sempre: o snapshot editado pode trazer a marca da venda anterior
+                if (!(await isTracked(component.productId))) {
+                  component.stockTracked = false;
+                  continue;
+                }
+                delete component.stockTracked;
+
                 if (productItem.stock < requiredQuantity) {
                   throw new Error(
                     `Estoque insuficiente para o componente "${component.productName || 'Componente'}" do combo "${comboRecord.name}". Disponível: ${productItem.stock}, Solicitado: ${requiredQuantity}`,
@@ -1389,6 +1426,7 @@ export class PrismaOrdersRepository implements IOrdersRepository {
               });
               soldComboIds.add(comboRecord.id);
             } else {
+              item.stockTracked = true;
               if (!item.productId)
                 throw new Error(`Item must be linked to a productId`);
 
@@ -1407,6 +1445,14 @@ export class PrismaOrdersRepository implements IOrdersRepository {
                 throw new Error(
                   `Estoque do produto "${item.productName}" não cadastrado.`,
                 );
+
+              // Sem controle de estoque: vende sem travar nem baixar
+              if (!(await isTracked(item.productId))) {
+                item.stockTracked = false;
+                item.productItemId = productItem.id;
+                continue;
+              }
+
               if (productItem.stock < item.quantity)
                 throw new Error(
                   `Estoque insuficiente para "${item.productName}". Disponível: ${productItem.stock}, Solicitado: ${item.quantity}`,
@@ -1584,6 +1630,7 @@ export class PrismaOrdersRepository implements IOrdersRepository {
                   customizationSnapshot:
                     item.customizationSnapshot || undefined,
                   ...weightColumns(item),
+                  stockTracked: item.stockTracked !== false,
                 })) ?? [],
             },
           },
@@ -1689,6 +1736,8 @@ export class PrismaOrdersRepository implements IOrdersRepository {
             const components = snapshot?.items || [];
 
             for (const comp of components) {
+              // Componente sem controle de estoque na venda: não há o que devolver
+              if (comp.stockTracked === false) continue;
               const returnQuantity = (comp.quantity || 1) * item.quantity;
               let productItem: any;
               if (comp.productItemId) {
@@ -1741,7 +1790,11 @@ export class PrismaOrdersRepository implements IOrdersRepository {
                 // Ignora se o combo já tiver sido excluído
               }
             }
-          } else if (item.productId && !isWeighedItem(item)) {
+          } else if (
+            item.productId &&
+            !isWeighedItem(item) &&
+            item.stockTracked !== false
+          ) {
             let productItem: any;
             if (item.productItemId) {
               productItem = await tx.productItem.findUnique({
@@ -1842,6 +1895,8 @@ export class PrismaOrdersRepository implements IOrdersRepository {
             const components = snapshot?.items || [];
 
             for (const comp of components) {
+              // Componente que não baixou estoque na venda não baixa na recuperação
+              if (comp.stockTracked === false) continue;
               const requiredQuantity = (comp.quantity || 1) * item.quantity;
               let productItem: any;
               if (comp.productItemId) {
@@ -1922,7 +1977,11 @@ export class PrismaOrdersRepository implements IOrdersRepository {
                 soldComboIds.add(item.comboId);
               } catch (err) {}
             }
-          } else if (item.productId && !isWeighedItem(item)) {
+          } else if (
+            item.productId &&
+            !isWeighedItem(item) &&
+            item.stockTracked !== false
+          ) {
             let productItem: any;
             if (item.productItemId) {
               productItem = await tx.productItem.findUnique({

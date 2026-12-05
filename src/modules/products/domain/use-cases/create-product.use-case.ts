@@ -25,6 +25,8 @@ export class CreateProductUseCase {
     servesCount?: number | null;
     isSoldByWeight?: boolean;
     tareWeightGrams?: number | null;
+    /** null = segue a loja; true = controla; false = não controla. */
+    trackStock?: boolean | null;
   }) {
     if (dto.isSoldByWeight) {
       const storeId = this.tenantContextService?.getStoreId();
@@ -57,6 +59,7 @@ export class CreateProductUseCase {
       servesCount: dto.servesCount,
       isSoldByWeight: dto.isSoldByWeight,
       tareWeightGrams: dto.tareWeightGrams,
+      trackStock: dto.trackStock,
     });
 
     return this.productsRepository.findById(product.id);

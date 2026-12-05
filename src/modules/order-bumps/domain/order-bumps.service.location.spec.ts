@@ -76,6 +76,7 @@ function build(rules: Rule[]) {
   const create = jest.fn(({ data }: { data: Rule }) => Promise.resolve(data));
   const update = jest.fn(({ data }: { data: Rule }) => Promise.resolve(data));
   const prisma = {
+    storeSettings: { findFirst: jest.fn().mockResolvedValue(null) },
     product: {
       findMany: jest.fn().mockResolvedValue([]),
       findFirst: jest.fn().mockResolvedValue({ id: 'p-ok' }),
@@ -303,5 +304,45 @@ describe('OrderBumpsService: sugestão informa se o produto tem montagem', () =>
       result.map((s) => [s.bumpId, s.product.isCustomizable]),
     );
     expect(byId).toEqual({ 'bump-burger': true, 'bump-coke': false });
+  });
+});
+
+describe('OrderBumpsService: controle de estoque da oferta', () => {
+  const zeroStock = (trackStock: boolean | null) =>
+    rule('pao', 'CART', {
+      suggestedProduct: suggested('pao', {
+        trackStock,
+        items: [{ id: 'pi-pao', stock: 0, options: [] }],
+      }),
+    });
+
+  it('produto sem controle aparece mesmo com estoque zerado, sem limite de quantidade', async () => {
+    const { service, prisma } = build([zeroStock(false)]);
+    const [s] = (await service.getSuggestionsForStore({
+      productIds: ['x'],
+      location: 'CART',
+    })) as Array<{
+      product: { totalStock: number; items: Array<{ stock: number }> };
+    }>;
+    expect(s).toBeDefined();
+    expect(s.product.items[0].stock).toBeGreaterThan(1000);
+    expect(prisma.storeSettings.findFirst).toHaveBeenCalledTimes(1);
+  });
+
+  it('loja sem controle: produto que segue a loja aparece com estoque zerado', async () => {
+    const { service, prisma } = build([zeroStock(null)]);
+    prisma.storeSettings.findFirst.mockResolvedValue({
+      trackStockDefault: false,
+    });
+    expect(
+      await suggest(service, { productIds: ['x'], location: 'CART' }),
+    ).toHaveLength(1);
+  });
+
+  it('produto com controle e estoque zerado continua fora', async () => {
+    const { service } = build([zeroStock(null)]);
+    expect(
+      await suggest(service, { productIds: ['x'], location: 'CART' }),
+    ).toHaveLength(0);
   });
 });

@@ -83,6 +83,7 @@ export interface UpdateSettingsInput {
   uberDirectMaxAngleDelta?: number;
   uberDirectDispatchDelayMinutes?: number;
   autoHideOutOfStock?: boolean;
+  trackStockDefault?: boolean;
   enableStockAlertNotification?: boolean;
   showVariationsOnCard?: boolean;
   searchFilters?: any;
@@ -406,6 +407,10 @@ export class UpdateSettingsUseCase {
         input.autoHideOutOfStock !== undefined
           ? input.autoHideOutOfStock
           : (base as any).autoHideOutOfStock,
+      trackStockDefault:
+        input.trackStockDefault !== undefined
+          ? input.trackStockDefault
+          : (base as any).trackStockDefault,
       enableStockAlertNotification:
         input.enableStockAlertNotification !== undefined
           ? input.enableStockAlertNotification

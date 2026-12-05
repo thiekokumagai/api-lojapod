@@ -272,6 +272,8 @@ model Product {
   isSoldByWeight            Boolean                    @default(false)
   /// Tara padrão do recipiente, em gramas (o PDV desconta antes de enviar o peso líquido)
   tareWeightGrams           Int?
+  /// Controle de estoque do produto: null segue a loja (StoreSettings.trackStockDefault), true controla, false não controla
+  trackStock                Boolean?
   comboItems                ComboItem[]
   compositions              ProductComposition[]
   linkedCompositionOptions  CompositionOption[]        @relation("LinkedProductStock")
@@ -404,6 +406,8 @@ model StoreSettings {
   seasonalTheme                 Json?
   defaultProductSort            String?  @default("newest")
   autoHideOutOfStock            Boolean  @default(true)
+  /// Padrão da loja para controle de estoque; cada produto pode seguir, forçar ou desligar (Product.trackStock)
+  trackStockDefault             Boolean  @default(true)
   enableStockAlertNotification  Boolean  @default(true)
   paymentGateways               Json?
   showVariationsOnCard          Boolean  @default(true)
@@ -574,6 +578,8 @@ model OrderItem {
   weightKg              Decimal?     @db.Decimal(10, 3)
   unitPricePerKg        Decimal?     @db.Decimal(10, 2)
   weightSource          WeightSource?
+  /// false = a venda não baixou estoque (produto sem controle); cancelar/editar/recuperar não mexe no estoque
+  stockTracked          Boolean      @default(true)
   combo                 Combo?       @relation(fields: [comboId], references: [id])
   orderBump     OrderBump?   @relation(fields: [orderBumpId], references: [id])
   order         Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)

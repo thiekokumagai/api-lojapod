@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
+import { shouldTrackStock } from '../../../products/domain/utils/stock-tracking';
 import { PrismaService } from '../../../../../prisma/prisma.service';
 
 import {
@@ -183,9 +184,25 @@ export class GetDashboardStatsUseCase {
     let custoProdAtivos = 0;
     let vendaTotalEstoque = 0;
 
+    // Produto sem controle de estoque tem saldo parado (a venda não baixa): fica fora dos totais de estoque
+    const trackStockDefaults = new Map<string, boolean>();
+    const storeSettingsRows = await this.prisma.storeSettings.findMany({
+      where: filters.storeId ? { storeId: filters.storeId } : {},
+      select: { storeId: true, trackStockDefault: true },
+    });
+    for (const s of storeSettingsRows) {
+      if (s.storeId)
+        trackStockDefaults.set(s.storeId, s.trackStockDefault !== false);
+    }
+
     for (const prod of allActiveProducts) {
       const price = Number(prod.price || 0);
       const cost = Number(prod.costPrice || 0);
+      const tracked = shouldTrackStock(
+        prod,
+        prod.storeId ? (trackStockDefaults.get(prod.storeId) ?? true) : true,
+      );
+      if (!tracked) continue;
       
       let prodTotalStock = 0;
       if (prod.items && prod.items.length > 0) {

@@ -9,6 +9,10 @@ import {
   maxSuggestionsFor,
   shortDescription,
 } from './order-bump-display';
+import {
+  UNLIMITED_STOCK,
+  shouldTrackStock,
+} from '../../products/domain/utils/stock-tracking';
 
 @Injectable()
 export class OrderBumpsService {
@@ -529,8 +533,8 @@ export class OrderBumpsService {
                 },
               },
             },
+            // Todas as variações: as com estoque zerado só valem para produto sem controle de estoque
             items: {
-              where: { stock: { gt: 0 } },
               select: {
                 id: true,
                 stock: true,
@@ -557,6 +561,14 @@ export class OrderBumpsService {
       },
     });
 
+    const storeSettings = storeId
+      ? await this.prisma.storeSettings.findFirst({
+          where: { storeId },
+          select: { trackStockDefault: true },
+        })
+      : null;
+    const trackStockDefault = storeSettings?.trackStockDefault !== false;
+
     const suggestions: any[] = [];
     const seenProductIds = new Set<string>(inCartProductIds); // Não sugerir produtos que já estão no carrinho
 
@@ -564,6 +576,11 @@ export class OrderBumpsService {
       const product = rule.suggestedProduct;
       if (!product || !product.isVisible || product.deletedAt) continue;
       if (seenProductIds.has(product.id)) continue;
+
+      // Sem controle de estoque: todas as variações valem e a loja não limita a quantidade
+      product.items = shouldTrackStock(product, trackStockDefault)
+        ? product.items.filter((it: any) => (it.stock || 0) > 0)
+        : product.items.map((it: any) => ({ ...it, stock: UNLIMITED_STOCK }));
 
       // Verificar se o produto possui estoque disponível
       const totalAvailableStock = product.items.reduce(
