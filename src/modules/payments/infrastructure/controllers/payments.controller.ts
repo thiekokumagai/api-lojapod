@@ -7,6 +7,8 @@ import { MercadoPagoService } from '../../domain/services/mercadopago.service';
 import { MercadoPagoCardDto } from '../dtos/mercadopago-card.dto';
 import { TenantContextService } from '../../../tenant/tenant-context.service';
 import { RateLimit, RateLimitGuard } from '../../../../common/guards/rate-limit.guard';
+import { PrismaService } from '../../../../../prisma/prisma.service';
+import { assertOrderLinkActive } from '../../../orders/domain/utils/order-link';
 
 @ApiTags('Payments Online')
 @Controller('payments')
@@ -15,7 +17,13 @@ export class PaymentsController {
     private readonly paymentsService: PaymentsService,
     private readonly mercadoPagoService: MercadoPagoService,
     private readonly tenantContextService: TenantContextService,
+    private readonly prisma: PrismaService,
   ) {}
+
+  /** Link do pedido vale 24 h: pedido vencido não gera cobrança nova nem consulta status (410). */
+  private assertActive(orderId: string) {
+    return assertOrderLinkActive(this.prisma, orderId, this.tenantContextService.getStoreId());
+  }
 
   @Post('checkout/:orderId')
   @ApiOperation({ summary: 'Criar link de pagamento online (cartão) para um pedido' })
@@ -24,6 +32,7 @@ export class PaymentsController {
     @Body() body: { originUrl?: string },
     @Headers('origin') headerOrigin?: string,
   ) {
+    await this.assertActive(orderId);
     const storeId = this.tenantContextService.getStoreId();
     const origin = body?.originUrl || headerOrigin || '';
     return this.paymentsService.createOnlineCheckout(orderId, storeId || '', origin);
@@ -35,6 +44,7 @@ export class PaymentsController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Mercado Pago: gera o QR Code Pix do pedido (valor calculado no servidor)' })
   async createMercadoPagoPix(@Param('orderId') orderId: string) {
+    await this.assertActive(orderId);
     return this.mercadoPagoService.createPix(orderId, this.tenantContextService.getStoreId());
   }
 
@@ -47,6 +57,7 @@ export class PaymentsController {
     @Param('orderId') orderId: string,
     @Body() dto: MercadoPagoCardDto,
   ) {
+    await this.assertActive(orderId);
     return this.mercadoPagoService.createCard(orderId, this.tenantContextService.getStoreId(), dto);
   }
 
@@ -86,6 +97,7 @@ export class PaymentsController {
     @Param('orderId') orderId: string,
     @Body() body: { transactionNsu?: string; slug?: string },
   ) {
+    await this.assertActive(orderId);
     const storeId = this.tenantContextService.getStoreId();
     return this.paymentsService.checkOrderStatus(
       orderId,

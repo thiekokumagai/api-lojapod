@@ -10,7 +10,10 @@ import {
   Header,
   BadRequestException,
   UseGuards,
+  Optional,
 } from '@nestjs/common';
+import { TenantContextService } from '../../../tenant/tenant-context.service';
+import { isOrderLinkExpired, OrderLinkExpiredException } from '../../domain/utils/order-link';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 
 import { CreateOrderDto } from '../dtos/create-order.dto';
@@ -28,6 +31,7 @@ export class StoreOrdersController {
     private readonly createOrderUseCase: CreateOrderUseCase,
     private readonly getOrderDetailUseCase: GetOrderDetailUseCase,
     private readonly settingsRepository: ISettingsRepository,
+    @Optional() private readonly tenantContextService?: TenantContextService,
   ) {}
 
   @Post()
@@ -79,7 +83,12 @@ export class StoreOrdersController {
   @Header('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet')
   @ApiOperation({ summary: 'Consultar status e dados do pedido pelo cliente' })
   async getById(@Param('id') id: string) {
-    const order = await this.getOrderDetailUseCase.execute(id);
+    // Só pedidos da loja do domínio; link vale 24 h a partir da criação (depois: 410 só com o número)
+    const storeId = this.tenantContextService?.getStoreId() || undefined;
+    const order = await this.getOrderDetailUseCase.execute(id, storeId);
+    if (isOrderLinkExpired(order.createdAt)) {
+      throw new OrderLinkExpiredException(order.orderNumber);
+    }
     return sanitizePublicOrderResponse(order);
   }
 }

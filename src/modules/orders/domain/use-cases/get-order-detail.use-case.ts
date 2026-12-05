@@ -10,8 +10,9 @@ export class GetOrderDetailUseCase {
     @Optional() private readonly loyaltyService?: LoyaltyService,
   ) {}
 
-  async execute(id: string): Promise<Order> {
-    const order = await this.ordersRepository.findById(id);
+  /** `storeId`: quando informado (rota pública), pedido de outra loja não é encontrado. */
+  async execute(id: string, storeId?: string): Promise<Order> {
+    const order = await this.ordersRepository.findById(id, storeId);
     if (!order) {
       throw new NotFoundException(`Order with ID ${id} not found`);
     }

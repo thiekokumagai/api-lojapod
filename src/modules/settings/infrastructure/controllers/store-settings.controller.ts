@@ -6,8 +6,7 @@ import { PrismaService } from '../../../../../prisma/prisma.service';
 import { TenantContextService } from '../../../tenant/tenant-context.service';
 import { Public } from '../../../auth/infrastructure/decorators/public.decorator';
 import { getTimezoneFromCepOrState } from '../../../../common/utils/date.utils';
-import { toPublicMercadoPago } from '../../../payments/domain/utils/mercadopago-config';
-import { resolveActiveSeasonalTheme } from '../../domain/utils/seasonal-theme';
+import { toPublicStoreSettings } from '../../domain/utils/public-store-settings';
 
 /**
  * Caminho do ícone de 512 a partir do de 192 salvo em faviconUrl. Troca só o nome do arquivo
@@ -37,47 +36,9 @@ export class StoreSettingsController {
     const settings = await this.getSettingsUseCase.execute();
     if (!settings) return settings;
 
-    // Sanitizar credenciais sensíveis de gateways de pagamento para a vitrine pública
-    const rawGateways = settings.paymentGateways as any;
-    const publicGateways: any = {};
-    // Pix na maquininha: o cliente não recebe chave, titular nem copia e cola
-    const pixOnTerminal = rawGateways?.pixOnTerminal === true;
-
-    if (rawGateways && typeof rawGateways === 'object') {
-      if (pixOnTerminal) {
-        publicGateways.pixOnTerminal = true;
-      }
-      if (rawGateways.infinitepay) {
-        publicGateways.infinitepay = {
-          enabled: !!rawGateways.infinitepay.enabled,
-          acceptCreditCard: !!rawGateways.infinitepay.acceptCreditCard,
-        };
-      }
-      if (rawGateways.mercadopago) {
-        // Só o que a vitrine precisa: a public key vai ao navegador; access token e webhook secret nunca
-        publicGateways.mercadopago = toPublicMercadoPago(rawGateways);
-      }
-      if (rawGateways.asaas) {
-        publicGateways.asaas = {
-          enabled: !!rawGateways.asaas.enabled,
-          acceptCreditCard: !!rawGateways.asaas.acceptCreditCard,
-        };
-      }
-    }
-
-    return {
-      ...settings,
-      businessType: settings.businessType ?? 'POD',
-      ...(pixOnTerminal
-        ? { pixKey: null, pixKeyType: null, pixHolder: null }
-        : {}),
-      vendizapAuthSecret: undefined,
-      paymentGateways: publicGateways,
-      // Tema sazonal: a vitrine recebe só o que está valendo agora (ligado e dentro das datas), calculado
-      // aqui para não depender do relógio do celular. A configuração bruta (agenda) fica no admin.
-      seasonalTheme: undefined,
-      activeSeasonalTheme: resolveActiveSeasonalTheme(settings.seasonalTheme),
-    };
+    // Rota pública (sem login): só a allowlist de campos da vitrine. Credenciais de integração
+    // (Facebook Conversions, Vendizap, Uber Direct, gateways) nunca saem daqui.
+    return toPublicStoreSettings(settings);
   }
 
   @Get('status')
@@ -188,7 +149,8 @@ export class StoreSettingsController {
     }
 
     const cleanStoreName =
-      settings.storeName && !/^loja\s*pod$/i.test(String(settings.storeName).trim())
+      settings.storeName &&
+      !/^loja\s*pod$/i.test(String(settings.storeName).trim())
         ? settings.storeName
         : 'Podi Pedir';
 
@@ -204,8 +166,18 @@ export class StoreSettingsController {
       start_url: `${adminOrigin}/`,
       scope: `${adminOrigin}/`,
       icons: [
-        { src: icon192Src, sizes: '192x192', type: 'image/png', purpose: 'any' },
-        { src: icon512Src, sizes: '512x512', type: 'image/png', purpose: 'any' },
+        {
+          src: icon192Src,
+          sizes: '192x192',
+          type: 'image/png',
+          purpose: 'any',
+        },
+        {
+          src: icon512Src,
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'any',
+        },
       ],
     };
   }
@@ -222,7 +194,11 @@ export class StoreSettingsController {
     });
     if (!store) return null;
     return this.tenantContextService.run(
-      { storeId: store.id, subdomain: store.subdomain ?? undefined, isActive: store.isActive },
+      {
+        storeId: store.id,
+        subdomain: store.subdomain ?? undefined,
+        isActive: store.isActive,
+      },
       () => this.getSettingsUseCase.execute(),
     );
   }
