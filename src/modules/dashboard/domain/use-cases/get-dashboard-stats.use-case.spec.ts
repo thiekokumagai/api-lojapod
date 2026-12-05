@@ -9,6 +9,7 @@ function buildPrisma(orders: any[]) {
       count: jest.fn().mockResolvedValue(0),
     },
     storeSession: { findMany: jest.fn().mockResolvedValue([]) },
+    storeSettings: { findMany: jest.fn().mockResolvedValue([]) },
     cartDraft: { count: jest.fn().mockResolvedValue(0) },
   } as any;
 }
@@ -290,6 +291,69 @@ describe('GetDashboardStatsUseCase - lucro e ranking', () => {
       expect((await run2(500)).bestSellers).toHaveLength(12);
       expect((await run2(0)).bestSellers).toHaveLength(1);
     });
+  });
+});
+
+describe('GetDashboardStatsUseCase — produtos sem controle de estoque', () => {
+  const activeProduct = (
+    id: string,
+    stock: number,
+    over: Record<string, unknown> = {},
+  ) => ({
+    id,
+    storeId: 's1',
+    price: 10,
+    costPrice: 4,
+    isSoldByWeight: false,
+    trackStock: null,
+    items: [{ stock }],
+    ...over,
+  });
+
+  const runWith = (products: unknown[], trackStockDefault: boolean) => {
+    const prisma = buildPrisma([]) as Record<
+      'product' | 'storeSettings',
+      { findMany: jest.Mock }
+    >;
+    prisma.product.findMany.mockResolvedValueOnce(products);
+    prisma.storeSettings.findMany.mockResolvedValue([
+      { storeId: 's1', trackStockDefault },
+    ]);
+    return new GetDashboardStatsUseCase(
+      prisma as unknown as ConstructorParameters<
+        typeof GetDashboardStatsUseCase
+      >[0],
+    ).execute({
+      storeId: 's1',
+      withComparison: false,
+    });
+  };
+
+  it('saldo parado de produto sem controle fica fora dos totais de estoque, mas conta como ativo', async () => {
+    const res = await runWith(
+      [
+        activeProduct('controlado', 3),
+        activeProduct('sem-controle', 50, { trackStock: false }),
+        activeProduct('peso', 7, { isSoldByWeight: true }),
+      ],
+      true,
+    );
+    expect(res.stats.produtosAtivos).toBe(3);
+    expect(res.stats.qtdTotalEstoque).toBe(3);
+    expect(res.stats.custoProdAtivos).toBe(12);
+    expect(res.stats.vendaTotalEstoque).toBe(30);
+  });
+
+  it('loja sem controle: só entra o produto com exceção "controlar"', async () => {
+    const res = await runWith(
+      [
+        activeProduct('segue-loja', 50),
+        activeProduct('excecao', 2, { trackStock: true }),
+      ],
+      false,
+    );
+    expect(res.stats.qtdTotalEstoque).toBe(2);
+    expect(res.stats.vendaTotalEstoque).toBe(20);
   });
 });
 

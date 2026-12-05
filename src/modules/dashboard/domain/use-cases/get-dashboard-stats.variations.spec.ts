@@ -61,6 +61,7 @@ async function ranking(
       count: jest.fn().mockResolvedValue(0),
     },
     storeSession: { findMany: jest.fn().mockResolvedValue([]) },
+    storeSettings: { findMany: jest.fn().mockResolvedValue([]) },
     cartDraft: { count: jest.fn().mockResolvedValue(0) },
   };
   const res = (await new GetDashboardStatsUseCase(prisma as never).execute({
