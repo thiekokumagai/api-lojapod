@@ -82,6 +82,7 @@ export class CouriersController {
     body: {
       addOrderIds?: string[];
       removeOrderIds?: string[];
+      orderedIds?: string[];
       stopsCoordinates?: Record<string, unknown>;
     },
     @Req() req: Request & { user?: { storeId?: string } },
@@ -91,6 +92,7 @@ export class CouriersController {
       storeId: req.user?.storeId,
       addOrderIds: body?.addOrderIds,
       removeOrderIds: body?.removeOrderIds,
+      orderedIds: body?.orderedIds,
       stopsCoordinates: body?.stopsCoordinates,
     });
   }

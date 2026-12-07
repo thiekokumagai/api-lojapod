@@ -24,6 +24,8 @@ export interface EditCourierRouteInput {
   storeId?: string | null;
   addOrderIds?: string[];
   removeOrderIds?: string[];
+  /** Nova sequência das paradas (ids na ordem desejada); o que faltar fica no fim, na ordem atual. */
+  orderedIds?: string[];
   /** Coordenadas das paradas novas, no mesmo formato da criação da rota. */
   stopsCoordinates?: Record<string, unknown>;
 }
@@ -136,9 +138,10 @@ export class EditCourierRouteUseCase {
   async editOrders(input: EditCourierRouteInput) {
     const addIds = ids(input.addOrderIds);
     const removeIds = ids(input.removeOrderIds);
-    if (addIds.length === 0 && removeIds.length === 0) {
+    const orderedIds = ids(input.orderedIds);
+    if (addIds.length === 0 && removeIds.length === 0 && orderedIds.length === 0) {
       throw new BadRequestException(
-        'Escolha pedidos para incluir ou tirar da rota.',
+        'Escolha pedidos para incluir ou tirar da rota, ou a nova ordem.',
       );
     }
     if (addIds.length + removeIds.length > MAX_ORDERS) {
@@ -222,6 +225,13 @@ export class EditCourierRouteUseCase {
         orderIds.push(o.id);
     });
     addIds.forEach((id) => orderIds.push(id));
+
+    // Nova sequência pedida pela loja: ids pedidos primeiro (só os que seguem na rota), o resto mantém a ordem
+    if (orderedIds.length > 0) {
+      const wanted = orderedIds.filter((id) => orderIds.includes(id));
+      const rest = orderIds.filter((id) => !wanted.includes(id));
+      orderIds.splice(0, orderIds.length, ...wanted, ...rest);
+    }
 
     const stopsCoordinates: Record<string, unknown> = {
       ...(meta.stopsCoordinates ?? {}),

@@ -106,6 +106,36 @@ describe('EditCourierRouteUseCase', () => {
     expect(meta.stopsCoordinates).toEqual({ o3: { lat: 3, lng: 3 } });
   });
 
+  it('só reordenar grava a nova sequência sem mexer nos pedidos', async () => {
+    const route = makeRoute([order('o1', 1), order('o2', 2), order('o3', 3)]);
+    const { sut, tx } = makeSut(route);
+
+    const res = await sut.editOrders({
+      routeId: 'tx1',
+      storeId: 's1',
+      orderedIds: ['o3', 'o1', 'o2'],
+    });
+
+    expect(res.orderIds).toEqual(['o3', 'o1', 'o2']);
+    expect(tx.order.updateMany).not.toHaveBeenCalled();
+    const meta =
+      tx.courierTransaction.update.mock.calls[0][0].data.routeMetadata;
+    expect(meta.orderIds).toEqual(['o3', 'o1', 'o2']);
+  });
+
+  it('reordenar ignora ids de fora da rota e mantém no fim o que não foi citado', async () => {
+    const route = makeRoute([order('o1', 1), order('o2', 2), order('o3', 3)]);
+    const { sut } = makeSut(route);
+
+    const res = await sut.editOrders({
+      routeId: 'tx1',
+      storeId: 's1',
+      orderedIds: ['x9', 'o2'],
+    });
+
+    expect(res.orderIds).toEqual(['o2', 'o1', 'o3']);
+  });
+
   it('rota de outra loja não é encontrada', async () => {
     const { sut } = makeSut({
       ...makeRoute([order('o1', 1)]),
