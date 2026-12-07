@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument, @typescript-eslint/require-await */
 import { BadRequestException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { ReferralsService } from './referrals.service';
 import {
   buildExactPhoneVariants,
@@ -512,6 +513,39 @@ describe('ReferralsService', () => {
           }),
         }),
       );
+    });
+
+    it('returns the code created by a concurrent request instead of failing (P2002)', async () => {
+      const prisma = makePrismaMock();
+      const concurrent = {
+        id: 'rc-concurrent',
+        storeId,
+        code: 'CC1234',
+        customerPhone: '67998887766',
+        customerId: 'cust-9',
+      };
+      // 1ª busca: não existe; após o conflito, a busca encontra o criado pela outra requisição
+      prisma.referralCode.findUnique.mockResolvedValue(null);
+      prisma.referralCode.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValue(concurrent);
+      prisma.referralCode.create.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+          code: 'P2002',
+          clientVersion: 'test',
+        }),
+      );
+
+      const service = makeService(prisma);
+      const res = await service.getOrCreateCodeForCustomer('(67) 99888-7766', 'cust-9');
+
+      expect(res).toEqual({
+        code: 'CC1234',
+        customerPhone: '67998887766',
+        customerId: 'cust-9',
+      });
+      expect(prisma.referralCode.create).toHaveBeenCalledTimes(1);
     });
   });
 });

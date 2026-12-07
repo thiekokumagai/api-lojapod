@@ -164,6 +164,49 @@ export class ReferralsService {
     });
   }
 
+  /**
+   * Cria o código de indicação do telefone de forma idempotente.
+   * Se outra requisição simultânea já criou o código desse telefone (P2002 em
+   * storeId+customerPhone), devolve o existente; se o código sorteado colidir
+   * (P2002 em storeId+code), sorteia outro.
+   */
+  private async createCodeSafely(
+    storeId: string,
+    phone: string,
+    customerId: string | null,
+  ) {
+    const clean = this.cleanPhone(phone);
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const code = generateShortReferralCode(6);
+      const taken = await this.prisma.referralCode.findUnique({
+        where: { storeId_code: { storeId, code } },
+        select: { id: true },
+      });
+      if (taken) continue;
+
+      try {
+        return await this.prisma.referralCode.create({
+          data: { storeId, code, customerPhone: clean, customerId },
+        });
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2002'
+        ) {
+          const existing = await this.findCodeByPhone(storeId, phone);
+          if (existing) return existing;
+          continue; // colisão do código sorteado: tenta outro
+        }
+        throw error;
+      }
+    }
+    const existing = await this.findCodeByPhone(storeId, phone);
+    if (existing) return existing;
+    throw new BadRequestException(
+      'Não foi possível gerar o código de indicação. Tente novamente.',
+    );
+  }
+
   private getStartOfCurrentMonth(): Date {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
@@ -300,30 +343,16 @@ export class ReferralsService {
         };
       }
 
-      const clean = this.cleanPhone(phone);
       const customer = await this.prisma.customer.findFirst({
         where: { storeId, phone: { in: variants } },
         select: { id: true },
       });
 
-      let code = generateShortReferralCode(6);
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const exists = await this.prisma.referralCode.findUnique({
-          where: { storeId_code: { storeId, code } },
-          select: { id: true },
-        });
-        if (!exists) break;
-        code = generateShortReferralCode(6);
-      }
-
-      referralCode = await this.prisma.referralCode.create({
-        data: {
-          storeId,
-          code,
-          customerPhone: clean,
-          customerId: customer?.id ?? null,
-        },
-      });
+      referralCode = await this.createCodeSafely(
+        storeId,
+        phone,
+        customer?.id ?? null,
+      );
     }
 
     return {
@@ -1012,7 +1041,6 @@ export class ReferralsService {
     }
 
     if (!referralCode) {
-      const clean = this.cleanPhone(phone);
       let resolvedCustomerId = customerId ?? null;
       if (!resolvedCustomerId) {
         const customer = await this.prisma.customer.findFirst({
@@ -1022,24 +1050,11 @@ export class ReferralsService {
         resolvedCustomerId = customer?.id ?? null;
       }
 
-      let code = generateShortReferralCode(6);
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const exists = await this.prisma.referralCode.findUnique({
-          where: { storeId_code: { storeId, code } },
-          select: { id: true },
-        });
-        if (!exists) break;
-        code = generateShortReferralCode(6);
-      }
-
-      referralCode = await this.prisma.referralCode.create({
-        data: {
-          storeId,
-          code,
-          customerPhone: clean,
-          customerId: resolvedCustomerId,
-        },
-      });
+      referralCode = await this.createCodeSafely(
+        storeId,
+        phone,
+        resolvedCustomerId,
+      );
     }
 
     return {
