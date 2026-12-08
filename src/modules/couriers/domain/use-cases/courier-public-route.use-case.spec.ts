@@ -168,6 +168,46 @@ describe('Courier Public Route UseCases', () => {
       expect(res.orders[0].installments).toBe(2);
       expect(res.orders[1].installments).toBe(1);
     });
+
+    it('devolve o endereço da loja sem CEP (com cidade, UF e Brasil) para a origem do Google Maps', async () => {
+      const typedPrisma = prisma as {
+        courierTransaction: { findFirst: jest.Mock };
+      };
+      typedPrisma.courierTransaction.findFirst.mockResolvedValue({
+        id: 'tx-1',
+        publicToken: 'valid-token',
+        amount: 10,
+        createdAt: new Date(),
+        storeId: 'store-1',
+        courierId: 'c-1',
+        courier: {
+          id: 'c-1',
+          name: 'João',
+          phone: '11999999999',
+          isActive: true,
+        },
+        store: {
+          id: 'store-1',
+          title: 'Demo',
+          storeSettings: {
+            storeName: 'Demo',
+            street: 'Av Loja',
+            number: '10',
+            neighborhood: 'Centro',
+            city: 'Cidade Exemplo',
+            state: 'mt',
+            cep: '78000001',
+          },
+        },
+        routeMetadata: { orderIds: [] },
+        orders: [],
+      });
+
+      const res = await getPublicUseCase.execute('valid-token');
+      expect(res.store.address).toBe(
+        'Av Loja, 10 - Centro, Cidade Exemplo - MT, Brasil',
+      );
+    });
   });
 
   describe('StartPublicCourierRouteUseCase', () => {

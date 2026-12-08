@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, GoneException } from '@nestjs/common';
 import { PrismaService } from '../../../../../prisma/prisma.service';
 import {
   firstName,
+  formatMapsAddress,
   getRouteExpiresAt,
   getRouteStatus,
   isRouteExpired,
@@ -125,7 +126,7 @@ export class GetPublicCourierRouteUseCase {
     // Dados da loja para origem do mapa
     const storeSettings = transaction.store?.storeSettings;
     const storeAddress = storeSettings?.street
-      ? `${storeSettings.street}, ${storeSettings.number || ''} - ${storeSettings.neighborhood || ''}, ${storeSettings.city || ''} - ${storeSettings.state || ''}`
+      ? formatMapsAddress(storeSettings)
       : '';
 
     const base = {

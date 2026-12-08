@@ -65,6 +65,27 @@ export function isRouteExpired(
   return now > getRouteExpiresAt(meta, createdAt).getTime();
 }
 
+/**
+ * Endereço da loja para a origem do Google Maps na rota do motoboy:
+ * "rua, número - bairro, cidade - UF, Brasil" (sem CEP; pula partes vazias).
+ */
+export function formatMapsAddress(a: {
+  street?: string | null;
+  number?: string | null;
+  neighborhood?: string | null;
+  city?: string | null;
+  state?: string | null;
+}): string {
+  const clean = (v?: string | null) => (v ?? '').replace(/\s+/g, ' ').trim();
+  const street = [clean(a.street), clean(a.number)].filter(Boolean).join(', ');
+  const city = [clean(a.city), clean(a.state).toUpperCase()]
+    .filter(Boolean)
+    .join(' - ');
+  const local = [clean(a.neighborhood), city].filter(Boolean).join(', ');
+  const head = [street, local].filter(Boolean).join(' - ');
+  return head ? `${head}, Brasil` : '';
+}
+
 /** Sem motoboy = aberta. O status no metadata é só informativo; quem manda é o `courierId`. */
 export function getRouteStatus(
   courierId: string | null | undefined,
