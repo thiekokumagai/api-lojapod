@@ -39,7 +39,11 @@ export interface FreightDestinationInput {
   neighborhood?: string | null;
   city?: string | null;
   state?: string | null;
+  cep?: string | null;
 }
+
+/** Valores que a loja grava quando o cliente não informou (não ajudam o Google a achar o endereço). */
+const PLACEHOLDER_NEIGHBORHOOD = new Set(['local']);
 
 function isValidNumber(num: string): boolean {
   if (!num) return false;
@@ -68,7 +72,13 @@ function cleanAddressString(addrStr: string): string {
   return cleaned;
 }
 
-/** Destino: rua + número (sem duplicar), bairro, cidade, UF. Vazio se faltar a rua. */
+/**
+ * Destino: vazio se faltar a rua.
+ * - Com número: "rua, número, cidade, UF". Sem bairro: o bairro vem do autocompletar do Google e costuma estar
+ *   errado em avenidas longas (ex.: Av. Pres. Ernesto Geisel 5387 vinha como "Centro"), e aí o Google põe o
+ *   ponto no bairro e não no número: media menos de 4 km em vez de 6,1 km.
+ * - Sem número: o CEP (quando válido) ou o bairro ajudam a achar o trecho da rua.
+ */
 export function buildFreightDestination(
   input: FreightDestinationInput,
 ): string {
@@ -77,7 +87,8 @@ export function buildFreightDestination(
 
   const rawNum = (input.number || '').trim();
   let street = cleanStreetName(rawStreet);
-  if (isValidNumber(rawNum)) {
+  const hasNumber = isValidNumber(rawNum);
+  if (hasNumber) {
     const numAtEndRegex = new RegExp(
       `(?:,\\s*|\\s+)(?:n[ºo]?\\s*)?${escapeRegExp(rawNum)}$`,
       'i',
@@ -85,9 +96,20 @@ export function buildFreightDestination(
     if (!numAtEndRegex.test(street)) street = `${street}, ${rawNum}`;
   }
 
+  let locator = '';
+  if (!hasNumber) {
+    const cep = (input.cep || '').replace(/\D/g, '');
+    const neighborhood = (input.neighborhood || '').trim();
+    if (cep.length === 8 && !/^0+$/.test(cep)) {
+      locator = `CEP ${cep.slice(0, 5)}-${cep.slice(5)}`;
+    } else if (!PLACEHOLDER_NEIGHBORHOOD.has(neighborhood.toLowerCase())) {
+      locator = neighborhood;
+    }
+  }
+
   const parts = [
     street,
-    (input.neighborhood || '').trim(),
+    locator,
     (input.city || '').trim(),
     (input.state || '').trim(),
   ].filter(Boolean);

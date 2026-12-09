@@ -48,6 +48,7 @@ export interface PublicFreightInput {
     neighborhood?: string;
     city?: string;
     state?: string;
+    cep?: string;
   };
   /** Soma dos itens com os preços já conferidos (base do frete grátis por valor mínimo). */
   itemsTotal: number;

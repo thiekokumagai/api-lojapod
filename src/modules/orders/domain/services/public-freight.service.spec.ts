@@ -89,7 +89,7 @@ describe('frete recalculado pelo servidor', () => {
     await run(service);
     expect(distanceKm).toHaveBeenCalledWith(
       'Rua 14 de Julho, 539, Campo Grande - MS, CEP 79002330, Brasil',
-      'Rua Goiânia, 2386, Centro, Campo Grande, MS',
+      'Rua Goiânia, 2386, Campo Grande, MS',
     );
   });
 
