@@ -1397,6 +1397,12 @@ export class CreateOrderUseCase {
     ];
 
     const comboComponentIds: string[] = [];
+    // Categoria do próprio combo também cumpre o gatilho por categoria (igual às sugestões da loja)
+    const comboCategoryEntries: Array<{
+      productId: string;
+      categoryId: string;
+      isOrderBump: boolean;
+    }> = [];
     if (comboIds.length > 0) {
       try {
         const comboRecords = await this.prisma.combo.findMany({
@@ -1406,6 +1412,13 @@ export class CreateOrderUseCase {
         for (const c of comboRecords) {
           for (const ci of c.items || []) {
             if (ci?.productId) comboComponentIds.push(ci.productId);
+          }
+          if (c.categoryId) {
+            comboCategoryEntries.push({
+              productId: c.id,
+              categoryId: c.categoryId,
+              isOrderBump: false,
+            });
           }
         }
       } catch {
@@ -1425,18 +1438,24 @@ export class CreateOrderUseCase {
     ];
 
     const ids = [...new Set([...directIds, ...comboComponentIds])];
-    if (!withCategories || ids.length === 0) {
+    if (!withCategories) {
       return allEntries;
     }
-    const rows = await this.prisma.product.findMany({
-      where: { id: { in: ids } },
-      select: { id: true, categoryId: true },
-    });
+    const rows =
+      ids.length > 0
+        ? await this.prisma.product.findMany({
+            where: { id: { in: ids } },
+            select: { id: true, categoryId: true },
+          })
+        : [];
     const categoryById = new Map(rows.map((r) => [r.id, r.categoryId]));
-    return allEntries.map((entry) => ({
-      ...entry,
-      categoryId: categoryById.get(entry.productId) ?? null,
-    }));
+    return [
+      ...allEntries.map((entry) => ({
+        ...entry,
+        categoryId: categoryById.get(entry.productId) ?? null,
+      })),
+      ...comboCategoryEntries,
+    ];
   }
 
   /** Teto do desconto de fidelidade para o pedido da loja (0 se não houver benefício real que o justifique). */

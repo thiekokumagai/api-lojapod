@@ -639,6 +639,74 @@ describe('CreateOrderUseCase — pedido público (loja virtual)', () => {
       expect(ok.saved().totalOrder).toBe(110);
     });
 
+    it('combo + oferta "Peça também" por CATEGORIA: a categoria do próprio combo cumpre o gatilho', async () => {
+      const pDentro = product({
+        id: 'pDentro',
+        title: 'Onigiri',
+        price: 60,
+        items: [{ id: 'piDentro', stock: 20, options: [] }],
+      });
+      const pOferta = product({
+        id: 'pOferta',
+        title: 'Refrigerante',
+        price: 40,
+        items: [{ id: 'piOferta', stock: 20, options: [] }],
+      });
+      const bump = {
+        id: 'bCatCombo',
+        storeId: 'store-1',
+        isActive: true,
+        triggerType: 'CATEGORY',
+        triggerCategoryIds: ['cat-combos'],
+        suggestedProductId: 'pOferta',
+        customPrice: 20,
+        discountPercent: null,
+      };
+      const combo = {
+        id: 'cCombo',
+        name: 'Combo Natal',
+        price: 80,
+        isActive: true,
+        categoryId: 'cat-combos',
+        items: [
+          {
+            productId: 'pDentro',
+            quantity: 1,
+            product: pDentro,
+            productItemId: 'piDentro',
+          },
+        ],
+      };
+      const result = await createPublic(
+        { products: { p1: product(), pDentro, pOferta }, combo, bump },
+        order({
+          items: [
+            {
+              isCombo: true,
+              comboId: 'cCombo',
+              productName: 'Combo Natal',
+              quantity: 1,
+              price: 80,
+            },
+            {
+              productId: 'pOferta',
+              productName: 'Refrigerante',
+              quantity: 1,
+              price: 20,
+              isOrderBump: true,
+              orderBumpId: 'bCatCombo',
+            },
+          ],
+          itemsTotal: 100,
+          freight: 10,
+          totalOrder: 110,
+          totalReceived: 110,
+        }),
+      );
+      expect(result.error).toBeNull();
+      expect(result.saved().itemsTotal).toBe(100);
+    });
+
     it('segurança: comboSnapshot forjado no payload do cliente não ativa gatilho de oferta', async () => {
       const pGatilho = product({
         id: 'pGatilho',

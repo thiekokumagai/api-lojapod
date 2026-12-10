@@ -96,6 +96,7 @@ describe('OrderBumpsService — múltiplos produtos de gatilho (regra OU)', () =
       product,
       orderBump,
       storeSettings: { findFirst: jest.fn().mockResolvedValue(null) },
+      combo: { findMany: jest.fn().mockResolvedValue([]) },
     };
     const tenant = { getStoreId: jest.fn().mockReturnValue(storeId) };
     return {
@@ -194,6 +195,7 @@ describe('OrderBumpsService — múltiplos produtos de gatilho (regra OU)', () =
     function createService() {
       const prisma: any = {
         storeSettings: { findFirst: jest.fn().mockResolvedValue(null) },
+        combo: { findMany: jest.fn().mockResolvedValue([]) },
         product: {
           findFirst: jest.fn().mockResolvedValue({ id: 'sug-1', storeId: 'store-1' }),
           findMany: jest.fn().mockResolvedValue([]),
@@ -339,5 +341,121 @@ describe('OrderBumpsService — múltiplos produtos de gatilho (regra OU)', () =
       expect(res2.map((r) => r.bumpId)).toEqual(['b-legado-cat']);
       expect(res2[0].triggerCategoryIds).toEqual(['c-legado']);
     });
+  });
+});
+
+describe('OrderBumpsService — combo no carrinho dispara a oferta', () => {
+  type Where = { where?: { id?: { in?: string[] } } };
+  type Suggestion = { bumpId: string; product: { price: number } };
+  const suggestedProduct = {
+    id: 'refri',
+    title: 'Refrigerante',
+    price: 8,
+    promotionalPrice: null,
+    isVisible: true,
+    deletedAt: null,
+    images: [],
+    variations: [],
+    items: [{ id: 'pi-r', stock: 10, options: [] }],
+  };
+  const rule = (id: string, over: Record<string, unknown>) => ({
+    id,
+    title: 'Peça também',
+    triggerType: 'ALL',
+    triggerProductId: null,
+    triggerProductIds: [],
+    triggerCategoryId: null,
+    triggerCategoryIds: [],
+    customPrice: 5,
+    discountPercent: null,
+    suggestedProduct,
+    ...over,
+  });
+
+  function build(rules: unknown[]) {
+    const combo = {
+      // Combo "combo-1" (categoria cat-combos) com o produto "onigiri" (categoria cat-onigiri)
+      findMany: jest.fn(({ where }: Where) =>
+        Promise.resolve(
+          (where?.id?.in ?? []).includes('combo-1')
+            ? [{ categoryId: 'cat-combos', items: [{ productId: 'onigiri' }] }]
+            : [],
+        ),
+      ),
+    };
+    const product = {
+      findMany: jest.fn(({ where }: Where) =>
+        Promise.resolve(
+          (where?.id?.in ?? []).includes('onigiri')
+            ? [{ categoryId: 'cat-onigiri' }]
+            : [],
+        ),
+      ),
+    };
+    const prisma = {
+      combo,
+      product,
+      orderBump: {
+        findMany: jest.fn().mockResolvedValue(rules),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      storeSettings: { findFirst: jest.fn().mockResolvedValue(null) },
+    };
+    const tenant = { getStoreId: jest.fn().mockReturnValue('store-1') };
+    const service = new OrderBumpsService(prisma as never, tenant as never);
+    const suggest = async (
+      productIds: string[],
+      location: 'CART' | 'PRODUCT',
+    ) =>
+      (await service.getSuggestionsForStore({
+        productIds,
+        location,
+      })) as Suggestion[];
+    return { suggest, combo };
+  }
+
+  it('gatilho por produto: o produto dentro do combo vale como se estivesse no carrinho', async () => {
+    const { suggest, combo } = build([
+      rule('b-prod', {
+        triggerType: 'PRODUCT',
+        triggerProductIds: ['onigiri'],
+      }),
+    ]);
+    const res = await suggest(['combo-1'], 'CART');
+    expect(combo.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: { in: ['combo-1'] }, storeId: 'store-1' },
+      }),
+    );
+    expect(res.map((s) => s.bumpId)).toEqual(['b-prod']);
+    expect(res[0].product.price).toBe(5);
+  });
+
+  it('gatilho por categoria: vale a categoria do combo e a dos produtos dentro dele', async () => {
+    const { suggest } = build([
+      rule('b-cat-combo', {
+        triggerType: 'CATEGORY',
+        triggerCategoryIds: ['cat-combos'],
+      }),
+    ]);
+    const res = await suggest(['combo-1'], 'PRODUCT');
+    expect(res.map((s) => s.bumpId)).toEqual(['b-cat-combo']);
+
+    const { suggest: suggest2 } = build([
+      rule('b-cat-item', {
+        triggerType: 'CATEGORY',
+        triggerCategoryIds: ['cat-onigiri'],
+      }),
+    ]);
+    const res2 = await suggest2(['combo-1'], 'CART');
+    expect(res2.map((s) => s.bumpId)).toEqual(['b-cat-item']);
+  });
+
+  it('combo sem relação com o gatilho não dispara a oferta', async () => {
+    const { suggest } = build([
+      rule('b-outro', { triggerType: 'PRODUCT', triggerProductIds: ['outro'] }),
+    ]);
+    const res = await suggest(['combo-1'], 'CART');
+    expect(res).toEqual([]);
   });
 });

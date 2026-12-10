@@ -77,6 +77,7 @@ function build(rules: Rule[]) {
   const update = jest.fn(({ data }: { data: Rule }) => Promise.resolve(data));
   const prisma = {
     storeSettings: { findFirst: jest.fn().mockResolvedValue(null) },
+    combo: { findMany: jest.fn().mockResolvedValue([]) },
     product: {
       findMany: jest.fn().mockResolvedValue([]),
       findFirst: jest.fn().mockResolvedValue({ id: 'p-ok' }),

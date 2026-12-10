@@ -501,14 +501,40 @@ export class OrderBumpsService {
     const storeId = this.getStoreId();
     const inCartProductIds = dto.productIds || [];
 
+    // Combo no carrinho (ou tela do combo): a loja manda o id do COMBO, que não é produto. Ele vale pelos
+    // produtos que tem dentro e pela categoria dele, a mesma regra que o pedido usa para aceitar o preço da oferta.
+    const cartCombos =
+      inCartProductIds.length > 0
+        ? await this.prisma.combo.findMany({
+            where: { id: { in: inCartProductIds }, storeId },
+            select: {
+              categoryId: true,
+              items: { select: { productId: true } },
+            },
+          })
+        : [];
+    const triggerProductIds = [
+      ...new Set([
+        ...inCartProductIds,
+        ...cartCombos.flatMap((c) => c.items.map((i) => i.productId)),
+      ]),
+    ];
+
     // Se o cliente informou os produtos, buscamos suas categorias no banco
     let inCartCategoryIds = dto.categoryIds || [];
-    if (inCartProductIds.length > 0 && inCartCategoryIds.length === 0) {
+    if (triggerProductIds.length > 0 && inCartCategoryIds.length === 0) {
       const cartProducts = await this.prisma.product.findMany({
-        where: { id: { in: inCartProductIds }, storeId },
+        where: { id: { in: triggerProductIds }, storeId },
         select: { categoryId: true },
       });
-      inCartCategoryIds = [...new Set(cartProducts.map((p) => p.categoryId).filter(Boolean))];
+      inCartCategoryIds = [
+        ...new Set(
+          [
+            ...cartProducts.map((p) => p.categoryId),
+            ...cartCombos.map((c) => c.categoryId),
+          ].filter((id): id is string => !!id),
+        ),
+      ];
     }
 
     // Buscar regras ativas da loja que aparecem no lugar onde o cliente está (carrinho ou tela do produto)
@@ -595,7 +621,9 @@ export class OrderBumpsService {
         isTriggerMatched = true;
       } else if (rule.triggerType === 'PRODUCT') {
         const effectiveTriggerIds = this.resolveTriggerProductIds(rule);
-        isTriggerMatched = effectiveTriggerIds.some((id) => inCartProductIds.includes(id));
+        isTriggerMatched = effectiveTriggerIds.some((id) =>
+          triggerProductIds.includes(id),
+        );
       } else if (rule.triggerType === 'CATEGORY') {
         const effectiveCatIds = this.resolveTriggerCategoryIds(rule);
         isTriggerMatched = effectiveCatIds.some((id) => inCartCategoryIds.includes(id));
