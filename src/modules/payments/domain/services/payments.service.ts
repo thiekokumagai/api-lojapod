@@ -5,6 +5,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../../../prisma/prisma.service';
 import { PaymentGatewayFactory } from './payment-gateway.factory';
 import { EventsGateway } from '../../../events/events.gateway';
@@ -13,6 +14,9 @@ import { LoyaltyService } from '../../../loyalty/domain/loyalty.service';
 import { ReferralsService } from '../../../referrals/domain/referrals.service';
 import { PushNotificationService } from '../../../../shared/services/push-notification.service';
 import { sameAmount } from '../utils/order-amount';
+import { sanitizePublicOrderResponse } from '../../../orders/domain/utils/public-order-rules';
+
+type OrderWithItems = Prisma.OrderGetPayload<{ include: { items: true } }>;
 
 /** Provedores que notificam por webhook sem assinatura e por isso são sempre reconsultados. */
 const WEBHOOK_PROVIDERS = ['infinitepay'];
@@ -315,9 +319,38 @@ export class PaymentsService {
   }
 
   /**
-   * Verificação ativa de status (ex: quando o cliente volta à tela de sucesso)
+   * Verificação ativa de status (ex: quando o cliente volta à tela de sucesso).
+   * A tela de sucesso usa o `order` daqui no lugar do GET público, então ele sai no mesmo
+   * formato: com o resumo de fidelidade (comprovante do WhatsApp) e sem dados internos.
    */
   async checkOrderStatus(
+    orderId: string,
+    storeId: string,
+    transactionNsu?: string,
+    slug?: string,
+  ) {
+    const result = await this.resolveOrderStatus(
+      orderId,
+      storeId,
+      transactionNsu,
+      slug,
+    );
+    const order = result.order as OrderWithItems | null;
+    if (!order) return result;
+    const loyaltyStatus = this.loyaltyService?.getOrderLoyaltyStatus
+      ? await this.loyaltyService.getOrderLoyaltyStatus(
+          order.customerPhone,
+          order.storeId,
+          order,
+        )
+      : null;
+    return {
+      ...result,
+      order: sanitizePublicOrderResponse({ ...order, loyaltyStatus }),
+    };
+  }
+
+  private async resolveOrderStatus(
     orderId: string,
     storeId: string,
     transactionNsu?: string,

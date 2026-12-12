@@ -41,16 +41,20 @@ function setup(found: Record<string, unknown> | null = order()) {
   };
   const checkPayment = jest.fn().mockResolvedValue({ paid: false });
   const factory = { getGateway: jest.fn().mockReturnValue({ checkPayment }) };
+  const loyalty = {
+    processOrderCompleted: jest.fn(),
+    getOrderLoyaltyStatus: jest.fn().mockResolvedValue(null),
+  };
   const events = { server: { emit: jest.fn() }, notifyOrderStatus: jest.fn(), notifyOrderUpdated: jest.fn() };
   const service = new PaymentsService(
     prisma as unknown as PrismaService,
     factory as unknown as PaymentGatewayFactory,
     events as unknown as EventsGateway,
     {} as PrintGateway,
-    { processOrderCompleted: jest.fn() } as unknown as LoyaltyService,
+    loyalty as unknown as LoyaltyService,
     { sendNotifications: jest.fn() } as unknown as PushNotificationService,
   );
-  return { service, prisma, checkPayment, factory, events };
+  return { service, prisma, checkPayment, factory, events, loyalty };
 }
 
 const query = { storeId: 'store-1', orderId: 'order-1' };
@@ -248,5 +252,23 @@ describe('verificação ativa (check-status)', () => {
     const result = await service.checkOrderStatus('order-1', 'store-1');
     expect(result.paid).toBe(true);
     expect(prisma.order.updateMany).toHaveBeenCalledTimes(1);
+  });
+  it('devolve o pedido com a fidelidade e sem custo interno (comprovante do cartão online)', async () => {
+    const status = { programType: 'FREE_PRODUCT', currentStamps: 3, stampsRequired: 10 };
+    const { service, loyalty } = setup(
+      order({
+        paymentStatus: 'PAID',
+        items: [{ id: 'i1', customizationSnapshot: { totalCost: 4, stages: [] } }],
+      }),
+    );
+    loyalty.getOrderLoyaltyStatus.mockResolvedValue(status);
+    const result: any = await service.checkOrderStatus('order-1', 'store-1');
+    expect(loyalty.getOrderLoyaltyStatus).toHaveBeenCalledWith(
+      '1',
+      'store-1',
+      expect.objectContaining({ id: 'order-1' }),
+    );
+    expect(result.order.loyaltyStatus).toEqual(status);
+    expect(result.order.items[0].customizationSnapshot.totalCost).toBeUndefined();
   });
 });
