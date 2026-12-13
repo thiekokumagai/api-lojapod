@@ -41,6 +41,7 @@ export interface UpdateSettingsInput {
   isTemporarilyClosed?: boolean;
   closedNoticeMessage?: string | null;
   enableExchangePolicy?: boolean;
+  ageVerificationEnabled?: boolean;
   exchangePolicy?: string | null;
   pixEnabled?: boolean;
   pixKeyType?: string | null;
@@ -160,6 +161,7 @@ export class UpdateSettingsUseCase {
       isTemporarilyClosed: false,
       closedNoticeMessage: null,
       enableExchangePolicy: false,
+      ageVerificationEnabled: false,
       exchangePolicy: null,
       pixEnabled: false,
       pixKeyType: null,
@@ -294,6 +296,10 @@ export class UpdateSettingsUseCase {
         input.enableExchangePolicy !== undefined
           ? input.enableExchangePolicy
           : base.enableExchangePolicy,
+        ageVerificationEnabled:
+          input.ageVerificationEnabled !== undefined
+            ? input.ageVerificationEnabled
+            : (base.ageVerificationEnabled ?? false),
       exchangePolicy:
         input.exchangePolicy !== undefined
           ? input.exchangePolicy

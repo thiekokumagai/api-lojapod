@@ -53,6 +53,7 @@ export interface StoreSettings {
   isTemporarilyClosed: boolean;
   closedNoticeMessage: string | null;
   enableExchangePolicy: boolean;
+  ageVerificationEnabled: boolean;
   exchangePolicy: string | null;
 
   // Pagamentos

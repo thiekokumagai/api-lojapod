@@ -385,6 +385,7 @@ model StoreSettings {
   closedNoticeMessage           String?
   isTemporarilyClosed           Boolean  @default(false)
   enableExchangePolicy          Boolean  @default(false)
+  ageVerificationEnabled        Boolean  @default(false)
   exchangePolicy                String?
   deliveryFixedFee              Decimal? @db.Decimal(10, 2)
   deliveryType                  String   @default("DISTANCE")

@@ -317,6 +317,16 @@ export class UpdateSettingsDto {
   @IsOptional()
   enableExchangePolicy?: boolean;
 
+  @ApiProperty({
+    example: false,
+    required: false,
+    description:
+      'Loja com produtos para maiores de 18 anos: a vitrine pergunta a idade ao abrir',
+  })
+  @IsBoolean()
+  @IsOptional()
+  ageVerificationEnabled?: boolean;
+
   @ApiProperty({ example: 'Política de trocas da loja...', required: false })
   @IsString()
   @IsOptional()

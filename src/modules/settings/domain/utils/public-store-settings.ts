@@ -54,6 +54,7 @@ export const PUBLIC_STORE_SETTINGS_FIELDS = [
   'isTemporarilyClosed',
   'closedNoticeMessage',
   'enableExchangePolicy',
+  'ageVerificationEnabled',
   'exchangePolicy',
   // Pagamento (a chave Pix é mostrada ao cliente para pagar; some no Pix na maquininha)
   'pixEnabled',

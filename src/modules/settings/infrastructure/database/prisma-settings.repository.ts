@@ -121,6 +121,7 @@ export class PrismaSettingsRepository implements ISettingsRepository {
       isTemporarilyClosed: settings.isTemporarilyClosed ?? false,
       closedNoticeMessage: settings.closedNoticeMessage ?? null,
       enableExchangePolicy: settings.enableExchangePolicy ?? false,
+      ageVerificationEnabled: settings.ageVerificationEnabled ?? false,
       exchangePolicy: settings.exchangePolicy ?? null,
       pixEnabled: settings.pixEnabled,
       pixKeyType: settings.pixKeyType,
