@@ -56,7 +56,10 @@ function buildCreate() {
     { execute: jest.fn() } as never,
     { findById: jest.fn(), update: jest.fn() } as never,
     { sendNotifications: jest.fn() } as never,
-    { findAll: jest.fn().mockResolvedValue([]) } as never,
+    {
+      findAll: jest.fn().mockResolvedValue([]),
+      findAllByStore: jest.fn().mockResolvedValue([]),
+    } as never,
     { emitNovoPedido: jest.fn() } as never,
     events() as never,
     { getStoreId: jest.fn().mockReturnValue('store-1') } as never,

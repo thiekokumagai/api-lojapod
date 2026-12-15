@@ -157,7 +157,10 @@ function build(setup: Setup = {}) {
       update: jest.fn(),
     } as never,
     { sendNotifications: jest.fn() } as never,
-    { findAll: jest.fn().mockResolvedValue([]) } as never,
+    {
+      findAll: jest.fn().mockResolvedValue([]),
+      findAllByStore: jest.fn().mockResolvedValue([]),
+    } as never,
     { emitNovoPedido: jest.fn() } as never,
     {
       notifyNewOrder: jest.fn(),

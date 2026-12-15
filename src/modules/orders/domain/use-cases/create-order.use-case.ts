@@ -1067,9 +1067,12 @@ export class CreateOrderUseCase {
         );
       }
 
-      // Disparar Notificação Push
+      // Disparar Notificação Push (só os usuários da loja do pedido; sem loja, ninguém)
+      const pushStoreId = savedOrder.storeId || storeId;
       try {
-        const admins = await this.usersRepository.findAll();
+        const admins = pushStoreId
+          ? await this.usersRepository.findAllByStore(pushStoreId)
+          : [];
         const tokens: string[] = [];
         const webSubscriptions: any[] = [];
         admins.forEach((u) => {
@@ -1163,7 +1166,9 @@ export class CreateOrderUseCase {
                     : 'Sem histórico de vendas recentes.'
                 }`;
 
-            const admins = await this.usersRepository.findAll();
+            const admins = pushStoreId
+              ? await this.usersRepository.findAllByStore(pushStoreId)
+              : [];
             const alertTokens: string[] = [];
             const alertWebSubs: unknown[] = [];
             admins.forEach((u) => {

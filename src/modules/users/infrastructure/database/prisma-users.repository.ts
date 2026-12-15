@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { IUsersRepository } from '../../domain/repositories/iusers.repository';
 import { PrismaService } from '../../../../../prisma/prisma.service';
 import { StoreUser, User } from '../../domain/entities/user.entity';
@@ -21,6 +22,37 @@ export class PrismaUsersRepository implements IUsersRepository {
     return this.prisma.user.findMany({
       orderBy: { createdAt: 'desc' },
     });
+  }
+
+  async findAllByStore(storeId: string): Promise<User[]> {
+    return this.prisma.user.findMany({ where: { storeId } });
+  }
+
+  async removeWebPushEndpointFromOtherUsers(
+    endpoint: string,
+    userId: string,
+  ): Promise<void> {
+    // SQL direto: o filtro automático por loja do Prisma esconderia os usuários das outras lojas
+    const owners = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT id FROM users
+      WHERE id <> ${userId}
+        AND ("webPushSubscription"::jsonb @> ${JSON.stringify([{ endpoint }])}::jsonb
+          OR "webPushSubscription"::jsonb @> ${JSON.stringify({ endpoint })}::jsonb)`;
+
+    for (const { id } of owners) {
+      const user = await this.prisma.user.findUnique({ where: { id } });
+      if (!user?.webPushSubscription) continue;
+      const current = (
+        Array.isArray(user.webPushSubscription)
+          ? user.webPushSubscription
+          : [user.webPushSubscription]
+      ) as { endpoint?: string }[];
+      const kept = current.filter((s) => s?.endpoint !== endpoint);
+      await this.prisma.user.update({
+        where: { id },
+        data: { webPushSubscription: kept.length > 0 ? kept : Prisma.DbNull },
+      });
+    }
   }
 
   async findById(id: string): Promise<User | null> {

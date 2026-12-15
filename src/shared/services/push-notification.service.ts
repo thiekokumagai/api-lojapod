@@ -75,14 +75,19 @@ export class PushNotificationService {
     // Endpoints que o serviço de push informou como expirados (404/410)
     const expiredEndpoints = new Set<string>();
 
+    // Um endpoint é um app num aparelho: envia uma vez só, mesmo salvo em mais de um usuário
+    const sentEndpoints = new Set<string>();
+
     for (const sub of subscriptions) {
-      if (!sub || !sub.endpoint) continue;
+      const endpoint = (sub as { endpoint?: string } | null)?.endpoint;
+      if (!endpoint || sentEndpoints.has(endpoint)) continue;
+      sentEndpoints.add(endpoint);
       try {
         await webpush.sendNotification(sub, payload);
       } catch (error: any) {
         if (error?.statusCode === 404 || error?.statusCode === 410) {
           // Inscrição morta (usuário desinstalou o app ou revogou a permissão): não é erro de verdade
-          expiredEndpoints.add(sub.endpoint);
+          expiredEndpoints.add(endpoint);
         } else {
           // Log curto: o objeto de erro completo traz dezenas de linhas de headers
           console.error(

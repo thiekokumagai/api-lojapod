@@ -2,6 +2,12 @@ import { StoreUser, User } from '../entities/user.entity';
 
 export abstract class IUsersRepository {
   abstract findAll(): Promise<User[]>;
+  abstract findAllByStore(storeId: string): Promise<User[]>;
+  /** Tira o endpoint de push dos outros usuários, de qualquer loja: um app instalado avisa uma loja só. */
+  abstract removeWebPushEndpointFromOtherUsers(
+    endpoint: string,
+    userId: string,
+  ): Promise<void>;
   abstract findById(id: string): Promise<User | null>;
   abstract findByEmail(email: string): Promise<User | null>;
   abstract create(data: Omit<User, 'id' | 'createdAt'>): Promise<User>;

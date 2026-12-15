@@ -30,5 +30,15 @@ export class UpdateWebPushSubscriptionUseCase {
     }
 
     await this.usersRepository.update(userId, { webPushSubscription: subscriptions });
+
+    // O admin é o mesmo domínio para todas as lojas: se este app já esteve logado em outra
+    // loja/usuário, o endpoint ficou lá e o pedido daquela loja também tocava aqui.
+    const endpoint = (subscription as { endpoint?: string } | null)?.endpoint;
+    if (endpoint) {
+      await this.usersRepository.removeWebPushEndpointFromOtherUsers(
+        endpoint,
+        userId,
+      );
+    }
   }
 }
