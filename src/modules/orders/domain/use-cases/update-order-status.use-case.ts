@@ -379,7 +379,12 @@ export class UpdateOrderStatusUseCase {
       if (wasEarned && !isNowEarned) {
         try {
           await this.loyaltyService.revertOrderLoyalty(id);
-          await this.referralsService?.revertOrderReferral(id);
+          // Pagamento desfeito: a indicação volta a Pendente (paga de novo, premia de novo); só cancelamento cancela
+          if (order.status === OrderStatus.CANCELLED) {
+            await this.referralsService?.revertOrderReferral(id);
+          } else {
+            await this.referralsService?.reopenReferralForUnpaidOrder(id);
+          }
         } catch (loyaltyErr) {
           console.error('[UpdateOrderStatus] Erro ao estornar fidelidade ao voltar pedido para Pendente:', loyaltyErr);
         }

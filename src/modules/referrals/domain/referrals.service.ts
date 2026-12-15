@@ -696,7 +696,21 @@ export class ReferralsService {
         });
         if (guard.count === 0) return;
 
-        const reward = round2(Number(referral.referrerRewardAmount || 0));
+        // Já premiada antes e o pagamento foi desfeito: devolve só o que foi de fato estornado
+        // (último REVERT_EARN desta indicação). Líquido: um prêmio no total, nunca mais.
+        const lastRevert = await tx.referralCreditTransaction.findFirst({
+          where: {
+            referralCodeId: referral.referralCodeId,
+            orderId,
+            type: 'REVERT_EARN',
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+        const reward = round2(
+          Number(
+            lastRevert ? lastRevert.amount : referral.referrerRewardAmount || 0,
+          ),
+        );
         await tx.referralCode.update({
           where: { id: referral.referralCodeId },
           data: {
@@ -722,6 +736,72 @@ export class ReferralsService {
     } catch (err) {
       this.logger.error(
         `[Referrals] Erro ao liberar prêmio de indicação do pedido ${orderId}:`,
+        err,
+      );
+    }
+  }
+
+  /**
+   * Pagamento desfeito com o pedido ainda aberto: a indicação volta a aguardar o pagamento.
+   * REWARDED -> PENDING, estornando do indicador o prêmio que ainda estiver no saldo; PENDING e CANCELLED não mudam. O saldo que o
+   * amigo usou neste pedido não é devolvido, porque o desconto continua no pedido. Ao pagar de novo,
+   * rewardReferralForOrder premia uma vez só (só age em PENDING). Idempotente.
+   * Cancelamento do pedido continua em revertOrderReferral (indicação Cancelada).
+   */
+  async reopenReferralForUnpaidOrder(orderId: string) {
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const referral = await tx.referral.findUnique({ where: { orderId } });
+        if (!referral || referral.status !== 'REWARDED') return;
+
+        const guard = await tx.referral.updateMany({
+          where: { id: referral.id, status: 'REWARDED' },
+          data: { status: 'PENDING', rewardedAt: null },
+        });
+        if (guard.count === 0) return;
+
+        // Estorna só o que ainda está no saldo (o indicador pode já ter gastado o crédito).
+        // Decremento atômico com guarda: o saldo nunca fica negativo.
+        const reward = round2(Number(referral.referrerRewardAmount || 0));
+        let reverted = 0;
+        for (let attempt = 0; ; attempt++) {
+          const code = await tx.referralCode.findUnique({
+            where: { id: referral.referralCodeId },
+          });
+          if (!code) return;
+          reverted = round2(
+            Math.min(reward, Math.max(0, Number(code.creditBalance || 0))),
+          );
+          const updated = await tx.referralCode.updateMany({
+            where: { id: code.id, creditBalance: { gte: reverted } },
+            data: {
+              creditBalance: { decrement: reverted },
+              totalReferrals: { decrement: 1 },
+              totalEarned: { decrement: reverted },
+            },
+          });
+          if (updated.count > 0) break;
+          if (attempt >= 2) {
+            throw new Error('Saldo de indicação mudou durante o estorno');
+          }
+        }
+        // Registrado mesmo quando 0: ao pagar de novo, credita só este valor.
+        if (reward > 0) {
+          await tx.referralCreditTransaction.create({
+            data: {
+              storeId: referral.storeId,
+              referralCodeId: referral.referralCodeId,
+              orderId,
+              type: 'REVERT_EARN',
+              amount: reverted,
+              description: `Estorno de prêmio: pagamento desfeito no Pedido #${orderId.slice(-6).toUpperCase()}`,
+            },
+          });
+        }
+      });
+    } catch (err) {
+      this.logger.error(
+        `[Referrals] Erro ao reabrir indicação do pedido ${orderId}:`,
         err,
       );
     }

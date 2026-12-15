@@ -5,7 +5,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { IOrdersRepository } from '../repositories/iorders.repository';
-import { Order, PaymentStatus } from '../entities/order.entity';
+import { Order, OrderStatus, PaymentStatus } from '../entities/order.entity';
 import { EventsGateway } from '../../../events/events.gateway';
 import { LoyaltyService } from '../../../loyalty/domain/loyalty.service';
 import { ReferralsService } from '../../../referrals/domain/referrals.service';
@@ -62,7 +62,12 @@ export class RevertReceiveOrderUseCase {
     if (savedOrder.status !== 'COMPLETED') {
       try {
         await this.loyaltyService.revertOrderLoyalty(id);
-        await this.referralsService?.revertOrderReferral(id);
+        // Pagamento desfeito: a indicação volta a Pendente (paga de novo, premia de novo); só cancelamento cancela
+        if (savedOrder.status === OrderStatus.CANCELLED) {
+          await this.referralsService?.revertOrderReferral(id);
+        } else {
+          await this.referralsService?.reopenReferralForUnpaidOrder(id);
+        }
       } catch (loyaltyErr) {
         console.error('[RevertReceiveOrder] Erro ao estornar fidelidade ao desfazer recebimento:', loyaltyErr);
       }

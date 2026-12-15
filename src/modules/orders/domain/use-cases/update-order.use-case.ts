@@ -152,6 +152,16 @@ export class UpdateOrderUseCase {
         pixTerminalPaymentType(orderToUpdate, storeSettings) ??
         orderToUpdate.paymentType;
 
+      // Indique e Ganhe: o código, o desconto e o crédito usados na compra continuam como foram gravados
+      // (a edição não cria novo uso nem estorna crédito); o total desconta os dois e nunca fica negativo.
+      orderToUpdate.referralCodeUsed = existingOrder.referralCodeUsed ?? null;
+      orderToUpdate.referralDiscount =
+        Number(existingOrder.referralDiscount) || 0;
+      orderToUpdate.referralCreditUsed =
+        Number(existingOrder.referralCreditUsed) || 0;
+      const referralDiscount = orderToUpdate.referralDiscount;
+      const referralCreditUsed = orderToUpdate.referralCreditUsed;
+
       const itemsTotal = Number(orderToUpdate.itemsTotal) || 0;
       const freight = Number(orderToUpdate.freight) > 0 ? Number(orderToUpdate.freight) : 0;
       const installmentSurcharge = Number(orderToUpdate.installmentSurcharge) || 0;
@@ -163,7 +173,19 @@ export class UpdateOrderUseCase {
 
       const calculatedTotal =
         Math.round(
-          (itemsTotal + freight + installmentSurcharge + receiptSurcharge - paymentDiscount - receiptDiscount - cDiscount - cFDiscount) * 100,
+          Math.max(
+            0,
+            itemsTotal +
+              freight +
+              installmentSurcharge +
+              receiptSurcharge -
+              paymentDiscount -
+              receiptDiscount -
+              cDiscount -
+              cFDiscount -
+              referralDiscount -
+              referralCreditUsed,
+          ) * 100,
         ) / 100;
         
       orderToUpdate.totalOrder = data.totalOrder !== undefined ? data.totalOrder : calculatedTotal;
