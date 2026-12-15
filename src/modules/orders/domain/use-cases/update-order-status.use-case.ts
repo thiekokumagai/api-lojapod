@@ -100,6 +100,7 @@ export class UpdateOrderStatusUseCase {
 
     const previousStatus = order.status;
     const previousPaymentStatus = order.paymentStatus;
+    let referralNotice: string | null = null;
 
     try {
       if (payload.status === 'CANCELLED' && order.status !== 'CANCELLED') {
@@ -127,6 +128,11 @@ export class UpdateOrderStatusUseCase {
       // Se estamos recuperando um pedido cancelado para outro status
       if (order.status === 'CANCELLED' && payload.status && payload.status !== 'CANCELLED') {
         const recoveredOrder = await this.ordersRepository.recoverAndDecrementStock(id, payload.status);
+        // Indicação cancelada junto com o pedido volta para Pendente se ainda couber; senão, o admin vê o motivo
+        referralNotice =
+          (await this.referralsService?.reactivateReferralForRecoveredOrder(
+            id,
+          )) ?? null;
         this.eventsGateway.notifyCatalogRefresh(recoveredOrder.storeId);
         this.eventsGateway.notifyOrderUpdated(recoveredOrder);
         
@@ -392,6 +398,7 @@ export class UpdateOrderStatusUseCase {
 
       const savedOrder = await this.ordersRepository.save(order);
       this.eventsGateway.notifyOrderUpdated(savedOrder);
+      if (referralNotice) savedOrder.referralNotice = referralNotice;
       this.eventsGateway.notifyCatalogRefresh(savedOrder.storeId); // estoque pode ter mudado
 
       // Atribuição de selos de fidelidade quando o pedido for concluído ou pago

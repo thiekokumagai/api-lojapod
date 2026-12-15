@@ -97,6 +97,7 @@ describe('ReferralsService', () => {
       },
       referralCreditTransaction: {
         findFirst: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
         create: jest.fn(),
         update: jest.fn(),
         deleteMany: jest.fn(),
@@ -413,14 +414,16 @@ describe('ReferralsService', () => {
         })
         .mockResolvedValueOnce({ id: 'rc-2', creditBalance: 0, totalUsed: 10 });
       prisma.referralCode.update.mockResolvedValue({});
-      prisma.referralCreditTransaction.findFirst
-        .mockResolvedValueOnce({
+      prisma.referralCode.updateMany.mockResolvedValue({ count: 1 });
+      prisma.referralCreditTransaction.findMany.mockResolvedValue([
+        {
           id: 'tx-use',
           storeId,
           referralCodeId: 'rc-2',
+          type: 'USE_CREDIT',
           amount: 10,
-        })
-        .mockResolvedValueOnce(null);
+        },
+      ]);
       prisma.referralCreditTransaction.create.mockResolvedValue({});
 
       const service = makeService(prisma);
@@ -432,7 +435,21 @@ describe('ReferralsService', () => {
           data: { status: 'CANCELLED' },
         }),
       );
-      expect(prisma.referralCode.update).toHaveBeenCalledTimes(2);
+      // prêmio: decremento atômico com guarda; saldo usado: devolvido uma vez
+      expect(prisma.referralCode.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            creditBalance: { decrement: 15 },
+          }),
+        }),
+      );
+      expect(prisma.referralCode.update).toHaveBeenCalledTimes(1);
+      expect(prisma.referralCode.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'rc-2' },
+          data: expect.objectContaining({ creditBalance: { increment: 10 } }),
+        }),
+      );
     });
   });
 

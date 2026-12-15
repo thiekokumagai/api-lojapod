@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, Referral } from '@prisma/client';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { TenantContextService } from '../../tenant/tenant-context.service';
 import { UpdateReferralProgramDto } from '../application/dto/update-referral-program.dto';
@@ -10,6 +10,12 @@ import {
   normalizeAddressKey,
   round2,
 } from './referral-rules';
+
+/**
+ * Marcador no fim da descrição dos REVERT_EARN gravados com o valor que de fato saiu do saldo.
+ * Estornos sem ele são do código antigo, que gravava o prêmio cheio mesmo com saldo menor.
+ */
+export const TRUSTED_REVERT_MARK = ' (valor estornado do saldo)';
 
 export interface ValidatedReferralCheckout {
   referralCodeId: string;
@@ -405,52 +411,16 @@ export class ReferralsService {
       );
     }
 
-    // 1. Bloqueio de autoindicação por telefone
-    const referrerVariants = buildExactPhoneVariants(
-      referralCode.customerPhone,
-    );
-    if (referrerVariants.some((v) => referredVariants.includes(v))) {
-      throw new BadRequestException(
-        'Autoindicação não permitida com o mesmo telefone.',
-      );
-    }
-
-    // 2. Bloqueio de autoindicação por endereço (rua + número normalizados)
-    const orderAddrKey = normalizeAddressKey(input.street, input.number);
-    if (orderAddrKey) {
-      const [referrerOrders, referrerCustomer] = await Promise.all([
-        this.prisma.order.findMany({
-          where: {
-            storeId: input.storeId,
-            customerPhone: { in: referrerVariants },
-          },
-          select: { street: true, number: true },
-          take: 20,
-        }),
-        this.prisma.customer.findFirst({
-          where: {
-            storeId: input.storeId,
-            phone: { in: referrerVariants },
-          },
-          include: { addresses: { select: { street: true, number: true } } },
-        }),
-      ]);
-
-      const referrerAddrKeys = new Set<string>();
-      for (const o of referrerOrders) {
-        const k = normalizeAddressKey(o.street, o.number);
-        if (k) referrerAddrKeys.add(k);
-      }
-      for (const a of referrerCustomer?.addresses || []) {
-        const k = normalizeAddressKey(a.street, a.number);
-        if (k) referrerAddrKeys.add(k);
-      }
-
-      if (referrerAddrKeys.has(orderAddrKey)) {
-        throw new BadRequestException(
-          'Autoindicação não permitida para o mesmo endereço.',
-        );
-      }
+    // 1 e 2. Bloqueio de autoindicação por telefone e por endereço
+    const selfReferral = await this.selfReferralReason(this.prisma, {
+      storeId: input.storeId,
+      referrerPhone: referralCode.customerPhone,
+      referredPhone: input.customerPhone,
+      street: input.street,
+      number: input.number,
+    });
+    if (selfReferral) {
+      throw new BadRequestException(selfReferral);
     }
 
     // 3. Exige 1ª compra real (0 pedidos não cancelados e 0 indicações ativas)
@@ -520,6 +490,57 @@ export class ReferralsService {
       discountAmount,
       referrerRewardAmount: round2(Number(program.referrerRewardValue || 0)),
     };
+  }
+
+  /** Autoindicação (mesmo telefone ou mesmo endereço do indicador): devolve o motivo, ou null. */
+  private async selfReferralReason(
+    db: Prisma.TransactionClient,
+    input: {
+      storeId: string;
+      referrerPhone: string;
+      referredPhone?: string | null;
+      street?: string | null;
+      number?: string | null;
+    },
+  ): Promise<string | null> {
+    const referredVariants = buildExactPhoneVariants(input.referredPhone);
+    const referrerVariants = buildExactPhoneVariants(input.referrerPhone);
+    if (referrerVariants.some((v) => referredVariants.includes(v))) {
+      return 'Autoindicação não permitida com o mesmo telefone.';
+    }
+
+    const orderAddrKey = normalizeAddressKey(input.street, input.number);
+    if (!orderAddrKey) return null;
+    const [referrerOrders, referrerCustomer] = await Promise.all([
+      db.order.findMany({
+        where: {
+          storeId: input.storeId,
+          customerPhone: { in: referrerVariants },
+        },
+        select: { street: true, number: true },
+        take: 20,
+      }),
+      db.customer.findFirst({
+        where: {
+          storeId: input.storeId,
+          phone: { in: referrerVariants },
+        },
+        include: { addresses: { select: { street: true, number: true } } },
+      }),
+    ]);
+
+    const referrerAddrKeys = new Set<string>();
+    for (const o of referrerOrders) {
+      const k = normalizeAddressKey(o.street, o.number);
+      if (k) referrerAddrKeys.add(k);
+    }
+    for (const a of referrerCustomer?.addresses || []) {
+      const k = normalizeAddressKey(a.street, a.number);
+      if (k) referrerAddrKeys.add(k);
+    }
+    return referrerAddrKeys.has(orderAddrKey)
+      ? 'Autoindicação não permitida para o mesmo endereço.'
+      : null;
   }
 
   /**
@@ -697,19 +718,21 @@ export class ReferralsService {
         if (guard.count === 0) return;
 
         // Já premiada antes e o pagamento foi desfeito: devolve só o que foi de fato estornado
-        // (último REVERT_EARN desta indicação). Líquido: um prêmio no total, nunca mais.
-        const lastRevert = await tx.referralCreditTransaction.findFirst({
-          where: {
-            referralCodeId: referral.referralCodeId,
-            orderId,
-            type: 'REVERT_EARN',
-          },
-          orderBy: { createdAt: 'desc' },
-        });
+        // (último REVERT_EARN). Estorno do código antigo (sem marcador) não tem valor confiável: 0.
+        const history = await this.prizeHistory(
+          tx,
+          referral.referralCodeId,
+          orderId,
+        );
+        const configured = round2(Number(referral.referrerRewardAmount || 0));
+        const base = !history.lastRevert
+          ? configured
+          : history.lastRevertTrusted
+            ? Number(history.lastRevert.amount || 0)
+            : 0;
+        // Defesa extra: nunca mais que o prêmio configurado menos o líquido já creditado
         const reward = round2(
-          Number(
-            lastRevert ? lastRevert.amount : referral.referrerRewardAmount || 0,
-          ),
+          Math.max(0, Math.min(base, configured - history.netCredited)),
         );
         await tx.referralCode.update({
           where: { id: referral.referralCodeId },
@@ -760,44 +783,11 @@ export class ReferralsService {
         });
         if (guard.count === 0) return;
 
-        // Estorna só o que ainda está no saldo (o indicador pode já ter gastado o crédito).
-        // Decremento atômico com guarda: o saldo nunca fica negativo.
-        const reward = round2(Number(referral.referrerRewardAmount || 0));
-        let reverted = 0;
-        for (let attempt = 0; ; attempt++) {
-          const code = await tx.referralCode.findUnique({
-            where: { id: referral.referralCodeId },
-          });
-          if (!code) return;
-          reverted = round2(
-            Math.min(reward, Math.max(0, Number(code.creditBalance || 0))),
-          );
-          const updated = await tx.referralCode.updateMany({
-            where: { id: code.id, creditBalance: { gte: reverted } },
-            data: {
-              creditBalance: { decrement: reverted },
-              totalReferrals: { decrement: 1 },
-              totalEarned: { decrement: reverted },
-            },
-          });
-          if (updated.count > 0) break;
-          if (attempt >= 2) {
-            throw new Error('Saldo de indicação mudou durante o estorno');
-          }
-        }
-        // Registrado mesmo quando 0: ao pagar de novo, credita só este valor.
-        if (reward > 0) {
-          await tx.referralCreditTransaction.create({
-            data: {
-              storeId: referral.storeId,
-              referralCodeId: referral.referralCodeId,
-              orderId,
-              type: 'REVERT_EARN',
-              amount: reverted,
-              description: `Estorno de prêmio: pagamento desfeito no Pedido #${orderId.slice(-6).toUpperCase()}`,
-            },
-          });
-        }
+        await this.revertEarnFromBalance(
+          tx,
+          referral,
+          `Estorno de prêmio: pagamento desfeito no Pedido #${orderId.slice(-6).toUpperCase()}`,
+        );
       });
     } catch (err) {
       this.logger.error(
@@ -830,74 +820,46 @@ export class ReferralsService {
             data: { status: 'CANCELLED' },
           });
           if (guard.count > 0) {
-            const code = await tx.referralCode.findUnique({
-              where: { id: referral.referralCodeId },
-            });
-            if (code) {
-              const reward = round2(Number(referral.referrerRewardAmount || 0));
-              await tx.referralCode.update({
-                where: { id: code.id },
-                data: {
-                  creditBalance: round2(
-                    Math.max(0, Number(code.creditBalance || 0) - reward),
-                  ),
-                  totalReferrals: Math.max(0, (code.totalReferrals || 0) - 1),
-                  totalEarned: round2(
-                    Math.max(0, Number(code.totalEarned || 0) - reward),
-                  ),
-                },
-              });
-              if (reward > 0) {
-                await tx.referralCreditTransaction.create({
-                  data: {
-                    storeId: referral.storeId,
-                    referralCodeId: code.id,
-                    orderId,
-                    type: 'REVERT_EARN',
-                    amount: reward,
-                    description: `Estorno de prêmio por cancelamento do Pedido #${orderId.slice(-6).toUpperCase()}`,
-                  },
-                });
-              }
-            }
+            // Mesma regra do desfazer pagamento: estorna só o que está no saldo e grava o valor real
+            await this.revertEarnFromBalance(
+              tx,
+              referral,
+              `Estorno de prêmio por cancelamento do Pedido #${orderId.slice(-6).toUpperCase()}`,
+            );
           }
         }
 
-        // 2. Estorna uso de saldo de indicação neste pedido (se ainda não estornado)
-        const useTx = await tx.referralCreditTransaction.findFirst({
-          where: { orderId, type: 'USE_CREDIT' },
-        });
-        if (useTx) {
-          const alreadyReverted = await tx.referralCreditTransaction.findFirst({
-            where: { orderId, type: 'REVERT_USE' },
+        // 2. Devolve o saldo de indicação usado neste pedido que ainda não foi devolvido
+        //    (usado - devolvido: o pedido pode ter sido recuperado e cancelado de novo)
+        const { firstUse, netUsed: amount } = await this.creditUsedByOrder(
+          tx,
+          orderId,
+        );
+        const code = firstUse
+          ? await tx.referralCode.findUnique({
+              where: { id: firstUse.referralCodeId },
+            })
+          : null;
+        if (firstUse && code && amount > 0) {
+          await tx.referralCode.update({
+            where: { id: code.id },
+            data: {
+              creditBalance: { increment: amount },
+              totalUsed: round2(
+                Math.max(0, Number(code.totalUsed || 0) - amount),
+              ),
+            },
           });
-          if (!alreadyReverted) {
-            const amount = round2(Number(useTx.amount || 0));
-            const code = await tx.referralCode.findUnique({
-              where: { id: useTx.referralCodeId },
-            });
-            if (code && amount > 0) {
-              await tx.referralCode.update({
-                where: { id: code.id },
-                data: {
-                  creditBalance: { increment: amount },
-                  totalUsed: round2(
-                    Math.max(0, Number(code.totalUsed || 0) - amount),
-                  ),
-                },
-              });
-              await tx.referralCreditTransaction.create({
-                data: {
-                  storeId: useTx.storeId,
-                  referralCodeId: code.id,
-                  orderId,
-                  type: 'REVERT_USE',
-                  amount,
-                  description: `Estorno de saldo usado no Pedido #${orderId.slice(-6).toUpperCase()}`,
-                },
-              });
-            }
-          }
+          await tx.referralCreditTransaction.create({
+            data: {
+              storeId: firstUse.storeId,
+              referralCodeId: code.id,
+              orderId,
+              type: 'REVERT_USE',
+              amount,
+              description: `Estorno de saldo usado no Pedido #${orderId.slice(-6).toUpperCase()}`,
+            },
+          });
         }
       });
     } catch (err) {
@@ -906,6 +868,276 @@ export class ReferralsService {
         err,
       );
     }
+  }
+
+  /**
+   * Pedido cancelado foi recuperado. Desconta de novo o saldo de indicação que o cliente usou
+   * no pedido e recebeu de volta no cancelamento (até o que ele tiver) e devolve a indicação
+   * para Pendente se ela ainda couber; ao pagar, rewardReferralForOrder premia normalmente.
+   * Retorna o motivo quando a indicação continua Cancelada (o admin mostra o aviso). Idempotente.
+   */
+  async reactivateReferralForRecoveredOrder(
+    orderId: string,
+  ): Promise<string | null> {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await this.redebitCreditForRecoveredOrder(tx, orderId);
+
+        const referral = await tx.referral.findUnique({ where: { orderId } });
+        if (!referral || referral.status !== 'CANCELLED') return null;
+
+        // Prêmio estornado pelo código antigo: o valor gravado pode ser maior que o que saiu do saldo
+        const history = await this.prizeHistory(
+          tx,
+          referral.referralCodeId,
+          orderId,
+        );
+        if (history.legacyRevertPending) {
+          return 'Indicação cancelada antes da atualização: não é reativada automaticamente.';
+        }
+
+        const reason = await this.reactivationBlockReason(tx, referral);
+        if (reason) return `Indicação continua cancelada: ${reason}`;
+
+        await tx.referral.updateMany({
+          where: { id: referral.id, status: 'CANCELLED' },
+          data: { status: 'PENDING', rewardedAt: null },
+        });
+        return null;
+      });
+    } catch (err) {
+      this.logger.error(
+        `[Referrals] Erro ao reativar indicação do pedido recuperado ${orderId}:`,
+        err,
+      );
+      return 'Não foi possível reativar a indicação deste pedido. Ela continua cancelada.';
+    }
+  }
+
+  /** Regras da 1ª compra com indicação, conferidas de novo ao recuperar o pedido. */
+  private async reactivationBlockReason(
+    tx: Prisma.TransactionClient,
+    referral: Referral,
+  ): Promise<string | null> {
+    const [code, order] = await Promise.all([
+      tx.referralCode.findUnique({ where: { id: referral.referralCodeId } }),
+      tx.order.findUnique({
+        where: { id: referral.orderId },
+        select: { street: true, number: true },
+      }),
+    ]);
+    if (!code) return 'o código de quem indicou não existe mais.';
+
+    const selfReferral = await this.selfReferralReason(tx, {
+      storeId: referral.storeId,
+      referrerPhone: code.customerPhone,
+      referredPhone: referral.referredPhone,
+      street: order?.street,
+      number: order?.number,
+    });
+    if (selfReferral) return selfReferral;
+
+    const referredVariants = buildExactPhoneVariants(referral.referredPhone);
+    if (referredVariants.length > 0) {
+      const otherFirstPurchase = await tx.referral.count({
+        where: {
+          storeId: referral.storeId,
+          id: { not: referral.id },
+          referredPhone: { in: referredVariants },
+          status: { not: 'CANCELLED' },
+        },
+      });
+      if (otherFirstPurchase > 0) {
+        return 'o cliente já fez outra 1ª compra com indicação.';
+      }
+    }
+
+    // Limite do mês em que a indicação foi criada (é nesse mês que ela conta)
+    const program = await tx.referralProgram.findUnique({
+      where: { storeId: referral.storeId },
+    });
+    const maxPerMonth = Number(program?.maxRewardsPerMonth || 0);
+    if (maxPerMonth > 0) {
+      const created = new Date(referral.createdAt);
+      const monthCount = await tx.referral.count({
+        where: {
+          storeId: referral.storeId,
+          referralCodeId: referral.referralCodeId,
+          id: { not: referral.id },
+          status: { in: ['PENDING', 'REWARDED'] },
+          createdAt: {
+            gte: new Date(created.getFullYear(), created.getMonth(), 1),
+            lt: new Date(created.getFullYear(), created.getMonth() + 1, 1),
+          },
+        },
+      });
+      if (monthCount >= maxPerMonth) {
+        return 'quem indicou já atingiu o limite de indicações do mês.';
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Saldo de indicação usado no pedido: o 1º USE_CREDIT (valor original) e o líquido
+   * ainda debitado (soma de USE_CREDIT menos soma de REVERT_USE).
+   */
+  private async creditUsedByOrder(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+  ) {
+    const moves = await tx.referralCreditTransaction.findMany({
+      where: { orderId, type: { in: ['USE_CREDIT', 'REVERT_USE'] } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    const firstUse = moves.find((m) => m.type === 'USE_CREDIT') ?? null;
+    const netUsed = round2(
+      moves.reduce(
+        (acc, m) =>
+          acc + (m.type === 'USE_CREDIT' ? 1 : -1) * Number(m.amount || 0),
+        0,
+      ),
+    );
+    return { firstUse, netUsed };
+  }
+
+  /** Desconta de novo, até o saldo que o cliente tiver, o que foi devolvido no cancelamento. */
+  private async redebitCreditForRecoveredOrder(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+  ) {
+    const { firstUse, netUsed } = await this.creditUsedByOrder(tx, orderId);
+    if (!firstUse) return;
+    const owed = round2(Number(firstUse.amount || 0) - netUsed);
+    if (owed <= 0) return;
+
+    let debited = 0;
+    for (let attempt = 0; ; attempt++) {
+      const code = await tx.referralCode.findUnique({
+        where: { id: firstUse.referralCodeId },
+      });
+      if (!code) return;
+      debited = round2(
+        Math.min(owed, Math.max(0, Number(code.creditBalance || 0))),
+      );
+      if (debited <= 0) return;
+      const updated = await tx.referralCode.updateMany({
+        where: { id: code.id, creditBalance: { gte: debited } },
+        data: {
+          creditBalance: { decrement: debited },
+          totalUsed: { increment: debited },
+        },
+      });
+      if (updated.count > 0) break;
+      if (attempt >= 2) {
+        throw new Error('Saldo de indicação mudou durante o novo desconto');
+      }
+    }
+    await tx.referralCreditTransaction.create({
+      data: {
+        storeId: firstUse.storeId,
+        referralCodeId: firstUse.referralCodeId,
+        orderId,
+        type: 'USE_CREDIT',
+        amount: debited,
+        description: `Saldo usado de novo: Pedido #${orderId.slice(-6).toUpperCase()} recuperado`,
+      },
+    });
+  }
+
+  /**
+   * Estorna do indicador o prêmio que ainda estiver no saldo (ele pode já ter gastado),
+   * com decremento atômico e guarda: saldo e contador nunca ficam negativos. O REVERT_EARN
+   * grava o valor real, mesmo 0: ao premiar de novo, credita só ele (um prêmio líquido no total).
+   */
+  private async revertEarnFromBalance(
+    tx: Prisma.TransactionClient,
+    referral: Referral,
+    description: string,
+  ) {
+    const reward = round2(Number(referral.referrerRewardAmount || 0));
+    let reverted = 0;
+    for (let attempt = 0; ; attempt++) {
+      const code = await tx.referralCode.findUnique({
+        where: { id: referral.referralCodeId },
+      });
+      if (!code) return;
+      reverted = round2(
+        Math.min(reward, Math.max(0, Number(code.creditBalance || 0))),
+      );
+      const dropCount = (code.totalReferrals || 0) > 0;
+      const updated = await tx.referralCode.updateMany({
+        where: {
+          id: code.id,
+          creditBalance: { gte: reverted },
+          ...(dropCount ? { totalReferrals: { gte: 1 } } : {}),
+        },
+        data: {
+          creditBalance: { decrement: reverted },
+          totalEarned: { decrement: reverted },
+          ...(dropCount ? { totalReferrals: { decrement: 1 } } : {}),
+        },
+      });
+      if (updated.count > 0) break;
+      if (attempt >= 2) {
+        throw new Error('Saldo de indicação mudou durante o estorno');
+      }
+    }
+    if (reward > 0) {
+      await tx.referralCreditTransaction.create({
+        data: {
+          storeId: referral.storeId,
+          referralCodeId: referral.referralCodeId,
+          orderId: referral.orderId,
+          type: 'REVERT_EARN',
+          amount: reverted,
+          description: `${description}${TRUSTED_REVERT_MARK}`,
+        },
+      });
+    }
+  }
+
+  /**
+   * Prêmio já lançado para a indicação: líquido creditado (ΣEARN_REFERRAL − ΣREVERT_EARN), o último
+   * estorno e se ele é confiável (marcador = valor real, gravado por revertEarnFromBalance).
+   * legacyRevertPending: o último estorno é do código antigo e não houve prêmio depois dele.
+   */
+  private async prizeHistory(
+    tx: Prisma.TransactionClient,
+    referralCodeId: string,
+    orderId: string,
+  ) {
+    const moves = await tx.referralCreditTransaction.findMany({
+      where: {
+        referralCodeId,
+        orderId,
+        type: { in: ['EARN_REFERRAL', 'REVERT_EARN'] },
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    let netCredited = 0;
+    let lastRevert: (typeof moves)[number] | null = null;
+    let earnAfterLastRevert = false;
+    for (const m of moves) {
+      if (m.type === 'EARN_REFERRAL') {
+        netCredited += Number(m.amount || 0);
+        earnAfterLastRevert = true;
+      } else {
+        netCredited -= Number(m.amount || 0);
+        lastRevert = m;
+        earnAfterLastRevert = false;
+      }
+    }
+    const lastRevertTrusted = Boolean(
+      lastRevert?.description?.endsWith(TRUSTED_REVERT_MARK),
+    );
+    return {
+      netCredited: round2(netCredited),
+      lastRevert,
+      lastRevertTrusted,
+      legacyRevertPending:
+        !!lastRevert && !lastRevertTrusted && !earnAfterLastRevert,
+    };
   }
 
   async listReferrals(query?: {

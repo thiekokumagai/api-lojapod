@@ -130,6 +130,9 @@ export class Order {
    */
   courierImpact?: CourierImpact | null;
 
+  /** Só na resposta de recuperar pedido cancelado: por que a indicação continuou Cancelada. */
+  referralNotice?: string | null;
+
   loyaltyRedemption?: {
     id: string;
     rewardTitle: string;

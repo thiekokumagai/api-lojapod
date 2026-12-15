@@ -76,6 +76,18 @@ function fakeDb() {
         transactions.push(data);
         return Promise.resolve(data);
       }),
+      // em ordem de gravação (orderBy createdAt asc); type aceita { in: [...] }
+      findMany: jest.fn(({ where }: { where: Row }) =>
+        Promise.resolve(
+          transactions.filter((t) =>
+            Object.entries(where).every(([k, v]) =>
+              v && typeof v === 'object' && 'in' in v
+                ? (v as { in: unknown[] }).in.includes(t[k])
+                : t[k] === v,
+            ),
+          ),
+        ),
+      ),
       // devolve o mais recente (orderBy createdAt desc)
       findFirst: jest.fn(({ where }: { where: Row }) =>
         Promise.resolve(
