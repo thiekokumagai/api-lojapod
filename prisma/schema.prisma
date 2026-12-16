@@ -267,6 +267,8 @@ model Product {
   isFeatured                Boolean                    @default(false)
   isCustomizable            Boolean                    @default(false)
   servesCount               Int?
+  /// Texto livre de "Serve quantas pessoas" (ex.: "6 a 8", "até 12"); tem prioridade sobre servesCount
+  servesLabel               String?
   totalSold                 Int                        @default(0)
   /// Vendido por peso (self-service, açaí por kg): price e costPrice passam a ser por kg
   isSoldByWeight            Boolean                    @default(false)

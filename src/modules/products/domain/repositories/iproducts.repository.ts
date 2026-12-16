@@ -23,6 +23,7 @@ export abstract class IProductsRepository {
     isFeatured?: boolean;
     isCustomizable?: boolean;
     servesCount?: number | null;
+    servesLabel?: string | null;
     isSoldByWeight?: boolean;
     tareWeightGrams?: number | null;
     /** null = segue a loja; true = controla; false = não controla. */
@@ -43,6 +44,7 @@ export abstract class IProductsRepository {
       isFeatured?: boolean;
       isCustomizable?: boolean;
     servesCount?: number | null;
+      servesLabel?: string | null;
     isSoldByWeight?: boolean;
     tareWeightGrams?: number | null;
       /** null = segue a loja; true = controla; false = não controla. */

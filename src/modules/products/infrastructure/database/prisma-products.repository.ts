@@ -24,6 +24,7 @@ export class PrismaProductsRepository implements IProductsRepository {
     isFeatured?: boolean;
     isCustomizable?: boolean;
     servesCount?: number | null;
+    servesLabel?: string | null;
     isSoldByWeight?: boolean;
     tareWeightGrams?: number | null;
     trackStock?: boolean | null;
@@ -41,6 +42,7 @@ export class PrismaProductsRepository implements IProductsRepository {
         isFeatured: data.isFeatured,
         isCustomizable: data.isCustomizable !== undefined ? data.isCustomizable : false,
         servesCount: data.servesCount !== undefined ? data.servesCount : null,
+        servesLabel: data.servesLabel !== undefined ? data.servesLabel : null,
         isSoldByWeight: data.isSoldByWeight ?? false,
         tareWeightGrams: data.tareWeightGrams ?? null,
         trackStock: data.trackStock ?? null,
@@ -63,6 +65,7 @@ export class PrismaProductsRepository implements IProductsRepository {
       isFeatured?: boolean;
       isCustomizable?: boolean;
     servesCount?: number | null;
+      servesLabel?: string | null;
     isSoldByWeight?: boolean;
     tareWeightGrams?: number | null;
       trackStock?: boolean | null;
@@ -82,6 +85,8 @@ export class PrismaProductsRepository implements IProductsRepository {
         isFeatured: data.isFeatured !== undefined ? data.isFeatured : undefined,
         isCustomizable: data.isCustomizable !== undefined ? data.isCustomizable : undefined,
         servesCount: data.servesCount !== undefined ? data.servesCount : undefined,
+        servesLabel:
+          data.servesLabel !== undefined ? data.servesLabel : undefined,
         isSoldByWeight: data.isSoldByWeight,
         tareWeightGrams: data.tareWeightGrams,
         // undefined = não mexe; null = volta a seguir a loja

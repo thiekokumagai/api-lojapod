@@ -9,7 +9,9 @@ import {
   IsBoolean,
   IsInt,
   Max,
+  MaxLength,
 } from 'class-validator';
+import { Transform } from 'class-transformer';
 
 export class CreateProductDto {
   @ApiProperty({ example: 'Produto X' })
@@ -79,6 +81,23 @@ export class CreateProductDto {
   @Min(1)
   @Max(99)
   servesCount?: number | null;
+
+  @ApiPropertyOptional({
+    example: '6 a 8',
+    nullable: true,
+    description:
+      'Texto livre de quantas pessoas o produto serve (ex.: "6 a 8", "até 12"). Vazio vira null.',
+  })
+  @Transform(({ value }: { value: unknown }) => {
+    if (value === null || value === undefined) return value;
+    if (typeof value !== 'string') return value;
+    const text = value.replace(/\s+/g, ' ').trim();
+    return text ? text : null;
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  servesLabel?: string | null;
 
   @ApiPropertyOptional({
     example: false,

@@ -23,6 +23,7 @@ export class CreateProductUseCase {
     isFeatured?: boolean;
     isCustomizable?: boolean;
     servesCount?: number | null;
+    servesLabel?: string | null;
     isSoldByWeight?: boolean;
     tareWeightGrams?: number | null;
     /** null = segue a loja; true = controla; false = não controla. */
@@ -57,6 +58,7 @@ export class CreateProductUseCase {
       isFeatured: dto.isFeatured,
       isCustomizable: dto.isCustomizable,
       servesCount: dto.servesCount,
+      servesLabel: dto.servesLabel,
       isSoldByWeight: dto.isSoldByWeight,
       tareWeightGrams: dto.tareWeightGrams,
       trackStock: dto.trackStock,
