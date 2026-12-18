@@ -69,6 +69,11 @@ export function buildExactPhoneVariants(phone?: string | null): string[] {
   return Array.from(variants);
 }
 
+/** Pedido de entrega no endereço do cliente. Vazio conta como DELIVERY (padrão do banco). */
+export function isDeliveryModality(modality?: string | null): boolean {
+  return (modality || 'DELIVERY') === 'DELIVERY';
+}
+
 /**
  * Normaliza rua + número para bloqueio de autoindicação no mesmo endereço.
  * Retorna null quando não há endereço de entrega válido (ex.: retirada na loja).

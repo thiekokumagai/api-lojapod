@@ -7,6 +7,7 @@ import {
   buildExactPhoneVariants,
   computeReferredDiscount,
   generateShortReferralCode,
+  isDeliveryModality,
   normalizeAddressKey,
   round2,
 } from './referral-rules';
@@ -379,6 +380,8 @@ export class ReferralsService {
     customerPhone?: string | null;
     street?: string | null;
     number?: string | null;
+    /** DELIVERY (padrão) ou STORE_PICKUP. Fora de DELIVERY o endereço é o da loja. */
+    deliveryModality?: string | null;
     itemsTotal: number;
   }): Promise<ValidatedReferralCheckout> {
     const normalizedCode = (input.code || '').trim().toUpperCase();
@@ -418,6 +421,7 @@ export class ReferralsService {
       referredPhone: input.customerPhone,
       street: input.street,
       number: input.number,
+      deliveryModality: input.deliveryModality,
     });
     if (selfReferral) {
       throw new BadRequestException(selfReferral);
@@ -492,7 +496,12 @@ export class ReferralsService {
     };
   }
 
-  /** Autoindicação (mesmo telefone ou mesmo endereço do indicador): devolve o motivo, ou null. */
+  /**
+   * Autoindicação (mesmo telefone ou mesmo endereço do indicador): devolve o motivo, ou null.
+   * O endereço só conta em entrega: na retirada o pedido guarda o endereço da loja,
+   * que não identifica o cliente. Pelo mesmo motivo, pedidos de retirada do indicador
+   * não entram na comparação.
+   */
   private async selfReferralReason(
     db: Prisma.TransactionClient,
     input: {
@@ -501,6 +510,7 @@ export class ReferralsService {
       referredPhone?: string | null;
       street?: string | null;
       number?: string | null;
+      deliveryModality?: string | null;
     },
   ): Promise<string | null> {
     const referredVariants = buildExactPhoneVariants(input.referredPhone);
@@ -509,6 +519,7 @@ export class ReferralsService {
       return 'Autoindicação não permitida com o mesmo telefone.';
     }
 
+    if (!isDeliveryModality(input.deliveryModality)) return null;
     const orderAddrKey = normalizeAddressKey(input.street, input.number);
     if (!orderAddrKey) return null;
     const [referrerOrders, referrerCustomer] = await Promise.all([
@@ -516,6 +527,7 @@ export class ReferralsService {
         where: {
           storeId: input.storeId,
           customerPhone: { in: referrerVariants },
+          deliveryModality: 'DELIVERY',
         },
         select: { street: true, number: true },
         take: 20,
@@ -923,7 +935,7 @@ export class ReferralsService {
       tx.referralCode.findUnique({ where: { id: referral.referralCodeId } }),
       tx.order.findUnique({
         where: { id: referral.orderId },
-        select: { street: true, number: true },
+        select: { street: true, number: true, deliveryModality: true },
       }),
     ]);
     if (!code) return 'o código de quem indicou não existe mais.';
@@ -934,6 +946,7 @@ export class ReferralsService {
       referredPhone: referral.referredPhone,
       street: order?.street,
       number: order?.number,
+      deliveryModality: order?.deliveryModality,
     });
     if (selfReferral) return selfReferral;
 

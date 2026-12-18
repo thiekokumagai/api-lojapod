@@ -695,6 +695,7 @@ export class CreateOrderUseCase {
               customerPhone: order.customerPhone,
               street: order.street,
               number: order.number,
+              deliveryModality: order.deliveryModality,
               itemsTotal: baseItemsTotal,
             });
           referralDiscountValue = validatedReferral.discountAmount;

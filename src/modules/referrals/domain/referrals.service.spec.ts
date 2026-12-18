@@ -247,6 +247,51 @@ describe('ReferralsService', () => {
           itemsTotal: 100,
         }),
       ).rejects.toThrow('mesmo endereço');
+      expect(prisma.order.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ deliveryModality: 'DELIVERY' }),
+        }),
+      );
+    });
+
+    it('retirada na loja não compara endereço (o pedido guarda o endereço da loja)', async () => {
+      const prisma = makePrismaMock();
+      prisma.referralProgram.findUnique.mockResolvedValue(activeProgram);
+      prisma.referralCode.findUnique.mockResolvedValue(refCode);
+      // Mesmo que o indicador tenha o endereço da loja salvo, a retirada não é bloqueada
+      prisma.order.findMany.mockResolvedValue([
+        { street: 'Rua Arrison Correa', number: '11' },
+      ]);
+
+      const service = makeService(prisma);
+      const valid = await service.validateFirstOrderReferral({
+        storeId,
+        code: 'AMIGO1',
+        customerPhone: '11999998888',
+        street: 'Rua Arrison Correa',
+        number: '11',
+        deliveryModality: 'STORE_PICKUP',
+        itemsTotal: 100,
+      });
+      expect(valid.discountAmount).toBe(15);
+      expect(prisma.order.findMany).not.toHaveBeenCalled();
+    });
+
+    it('retirada na loja continua bloqueando o mesmo telefone', async () => {
+      const prisma = makePrismaMock();
+      prisma.referralProgram.findUnique.mockResolvedValue(activeProgram);
+      prisma.referralCode.findUnique.mockResolvedValue(refCode);
+
+      const service = makeService(prisma);
+      await expect(
+        service.validateFirstOrderReferral({
+          storeId,
+          code: 'AMIGO1',
+          customerPhone: '(11) 91111-2222',
+          deliveryModality: 'STORE_PICKUP',
+          itemsTotal: 100,
+        }),
+      ).rejects.toThrow('mesmo telefone');
     });
 
     it('blocks 2nd purchase (existing non-cancelled order)', async () => {
